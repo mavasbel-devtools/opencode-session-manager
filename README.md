@@ -867,6 +867,11 @@ live tier needs `node` (for the pseudo-terminal).
 | `OPENCODE_SM_LIVE_OLD_CONTEXT` | live `context copy` test | an older `context.db` to upgrade with the installed Magic Context (default: `old-context/context.db` in the live fixtures folder, if there) |
 | `OPENCODE_SM_LIVE_RELOCATE_MAP` | live `relocate` test | the folder moves to check on a copy of this machine's profile, `<from>=<to>` separated by `;` (unset, with no renames: the test is skipped) |
 | `OPENCODE_SM_LIVE_RELOCATE_RENAME` | live `relocate` test | the folders renamed in place to check with it, `<folder>=<name>` separated by `;` |
+| `OPENCODE_SM_LIVE_OPENCODE_BIN` | live `opencode-2-3-store` suite | the OpenCode 2.3.0 binary that creates the fresh store and serves the re-keyed one (`L-OC-1`–`L-OC-3`) (unset: `opencode` on `PATH`) |
+| `OPENCODE_SM_LIVE_GIT_REPO` | live `git-identity` suite | path of a real clone whose root commit and remote prove the on-disk identity (`L-GIT-1`); skipped without it |
+| `OPENCODE_SM_LIVE_RELOCATE_OPTIONS` | live `relocate` suite | extra relocate flags for the snapshot run (`L-SNAP-1`–`L-SNAP-5`), e.g. `--from-records --rekey-projects --text-scope moved` (unset: no extra flags) |
+| `MAGIC_CONTEXT_TEST_DATA_DIR` | the Magic Context plugin under test | isolated Magic Context storage, honored even when `XDG_DATA_HOME` is set; the live tier points it at a copy, so a rehearsal never touches the real `context.db` (unset: falls back to `MAGIC_CONTEXT_STORAGE_DIR`) |
+| `MAGIC_CONTEXT_STORAGE_DIR` | the Magic Context plugin under test | fallback when `MAGIC_CONTEXT_TEST_DATA_DIR` is unset; `XDG_DATA_HOME` alone does NOT isolate `context.db` |
 | `OPENCODE_SM_LIVE_FORK_SESSION` | live `fork` test | the session forked in the sandbox (default: the smallest with 5–80 messages whose folder exists) |
 | `OPENCODE_SM_LIVE_REBUILD_SESSION` | live `context recomp` test | a session of this machine to rebuild with `/ctx-recomp` through the running OpenCode (spends historian tokens); skipped without it |
 | `OPENCODE_SM_LIVE_OTHER_PROFILE` | live `sync` and `context sync` tests | another profile's data home to sync into a copy of this machine's (default: `other-profile/` in the live fixtures folder, if there); skipped without either |

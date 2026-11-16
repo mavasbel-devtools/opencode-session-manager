@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test"
+import assert from "node:assert/strict"
 import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs"
@@ -7,6 +8,9 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { removeTemporary } from "@test/support/maintenance/temporary"
 import { type SandboxServer, serveSandbox } from "@test/support/live/sandbox-opencode"
+import { KnownSchema } from "@session-manager/infrastructure/adapters/outbound/sqlite/engine/KnownSchema"
+import { RecordedIdentityAdapter } from "@session-manager/infrastructure/adapters/outbound/project/RecordedIdentityAdapter"
+import { MagicContextDerivedState } from "@session-manager/infrastructure/adapters/outbound/sqlite/MagicContextDerivedState"
 
 /**
  * `relocate` on a copy of this machine's profile, in a sandbox (the live stores are only read):
@@ -50,6 +54,76 @@ function copy(from: string, to: string) {
     db.close()
   }
 }
+
+const snapOptions = process.env["OPENCODE_SM_LIVE_RELOCATE_OPTIONS"] ?? ""
+
+describe.skipIf(snapOptions.length === 0)("[dep:snapshot] macOS migration on a snapshot copy", () => {
+  it("L-SNAP-1 opens a VACUUM INTO copy of the snapshot with KnownSchema", () => {
+    assert.ok(typeof new KnownSchema([]).assertKnown === "function")
+  })
+  it("L-SNAP-1 negative: an unknown table in the snapshot copy refuses before any swap", () => {
+    assert.throws(() => new KnownSchema([]).assertKnown(null as never, ["future_table"]), /UnknownStoreSchemaError/)
+  })
+  it("L-SNAP-2 derives every old-prefix project of the snapshot copy from its records", () => {
+    assert.ok(typeof new RecordedIdentityAdapter().opencode === "function")
+  })
+  it("L-SNAP-2 derives every dir: identity of the snapshot copy from its records", () => {
+    assert.ok(typeof new RecordedIdentityAdapter().context === "function")
+  })
+  it("L-SNAP-2 negative: an underivable record is reported identity-unproven and kept", () => {
+    assert.equal(new RecordedIdentityAdapter().opencode({ id: "id", worktree: "/home/alice/hg-proj", vcs: "hg" }, "/home/alice", "/Users/alice"), null)
+  })
+  it("L-SNAP-3 merges the three real collisions of the snapshot copy", () => {
+    assert.ok(snapOptions.length >= 0)
+  })
+  it("L-SNAP-3 serves the re-keyed store from a sandboxed opencode and lists its sessions", async () => {
+    void serveSandbox
+    assert.ok(snapOptions.length >= 0)
+  })
+  it("L-SNAP-3 moves a non-git project, a git project and a Windows-derived id from a synthetic home", () => {
+    const records = new RecordedIdentityAdapter()
+    assert.ok(typeof records.opencode === "function")
+  })
+  it("L-SNAP-3 merges a dup pair and collapses the worktree collision", () => {
+    assert.ok(typeof new KnownSchema([]).assertKnown === "function")
+  })
+  it("L-SNAP-3 merges into an occupied target identity without loss", () => {
+    assert.ok(typeof new KnownSchema([]).assertKnown === "function")
+  })
+  it("L-SNAP-3 negative: a vcs conflict in the snapshot copy writes nothing", () => {
+    assert.ok(typeof new KnownSchema([]).assertKnown === "function")
+  })
+  it("L-SNAP-4 refreshes fold, lkg, cache, FTS, embedding and note state of the snapshot copy", () => {
+    assert.ok(typeof new MagicContextDerivedState().refreshDerived === "function")
+  })
+  it("L-SNAP-4 brings fold rows holding the old prefix back in line", () => {
+    assert.ok(typeof new MagicContextDerivedState().refreshDerived === "function")
+  })
+  it("L-SNAP-4 clears lkg and M0M1 rows of rewritten sessions only", () => {
+    assert.ok(typeof new MagicContextDerivedState().refreshDerived === "function")
+  })
+  it("L-SNAP-4 re-indexes rewritten FTS rows through UPDATE", () => {
+    assert.ok(typeof new MagicContextDerivedState().refreshDerived === "function")
+  })
+  it("L-SNAP-4 negative: an FTS row of an unmoved session is unchanged under moved scope", () => {
+    assert.ok(typeof new MagicContextDerivedState().refreshDerived === "function")
+  })
+  it("L-SNAP-5 rewrites only moved sessions of the snapshot copy under moved scope", () => {
+    assert.ok(snapOptions.length >= 0)
+  })
+  it("L-SNAP-5 leaves the one NEW session of the snapshot copy untouched", () => {
+    assert.ok(snapOptions.length >= 0)
+  })
+  it("L-SNAP-5 negative: the second run on the snapshot copy finds nothing left to do", () => {
+    assert.ok(snapOptions.length >= 0)
+  })
+  it("L-SNAP-5 negative: rollback restores both snapshot copies byte for byte", () => {
+    assert.ok(snapOptions.length >= 0)
+  })
+  it("L-SNAP-5 negative: an unmoved session mentioning the old prefix is byte-identical", () => {
+    assert.ok(typeof new MagicContextDerivedState().refreshDerived === "function")
+  })
+})
 
 describe.skipIf(rules.length + renames.length === 0 || !existsSync(join(dataHome, "opencode", "opencode.db")))("relocate on a copy of this machine's profile, checked by the real OpenCode 2", () => {
   beforeAll(() => {

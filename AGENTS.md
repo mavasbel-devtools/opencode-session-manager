@@ -575,6 +575,7 @@ in-process real-host tier and "live" is the real external process.
 | `sessions/stores.ts` | small `opencode.db` and `context.db` stores with given sessions and counts |
 | `sessions/sync-stores.ts` | Magic Context stores with the real schema of their format (`SCHEMA_95` from format 95 on, else `SCHEMA_94`), triggers included, and per-session state (`makeSyncContextStore`, `rowsOf`); `without` drops tables and the triggers that write into them |
 | `sessions/opencode-stores.ts`, `sessions/opencode-2.0.24.sql`, `sessions/opencode-2.0.32.sql` | stores with OpenCode 2.0.24's (default) or 2.0.32's (`schema: "2.0.32"`, with its migrations) real schema (every `CREATE`, read from a live store with `select sql from sqlite_master`; refresh it the same way when OpenCode changes its schema) and given projects and sessions, optionally with OpenCode 1 rows and every per-session table filled (`makeOpenCode2Store`) |
+| `sessions/macos-migration.ts` | synthetic alice-home fixtures (Linux-style source, macOS-style target) for the macOS migration specs: session/project builders, `sha1`/`md5`/normalized-hash helpers, the `clearCachedM0M1` column list |
 | `sessions/magic-context-94.sql` | every `CREATE` statement (tables, virtual tables, indexes, triggers) of a real Magic Context 0.45.0 store, written by `bun run schema -- fixture`; refresh it the same way when Magic Context changes format, then regenerate `schema/magic-context.ts` |
 | `sessions/magic-context-95.sql` | the same for a real Magic Context 0.47.0 store (format 95: format 94 plus `temporal_decisions` and `git_commit_fts_rowid_map`, and changed indexes); `schema/magic-context.ts` is generated from it |
 | `sessions/magic-context-package.ts` | a stand-in Magic Context package (declared seam) |
@@ -592,7 +593,7 @@ platform: the real platform adapters only work on their own platform, so each
 platform's e2e run leaves the other platforms' adapter folders and containers to
 theirs, and a release needs the e2e gate green on Linux and on Windows. Bun
 instruments only loaded files, so each measured tier has a completeness test
-that imports every `src` file (the e2e one, every file of its platform). Never claim coverage without reading the report. There are no
+that imports every `src` file (the e2e one, every file of its platform). Never claim coverage without reading the report. `bun run test:granularity` (`scripts/test-granularity.mjs`) parses the product tree's use-case table and fails on any missing component, live or e2e scenario. There are no
 coverage-ignore comments: unreachable code is removed by code shape.
 
 ## 7. Test safety (learned the hard way)
@@ -633,7 +634,8 @@ the module shapes, and fails if a retired form is present.
 
 `README.md` is for users, this file for whoever changes the code. Everything else
 lives under `docs/`, named `YYYY-MM-DD-HH-MM-<name>.md` with the real time:
-`docs/plans/` (approved plans), `docs/research/` (designs and evaluations before a
+`docs/plans/` (approved plans), `docs/design/` (product and architecture trees),
+`docs/research/` (designs and evaluations before a
 plan), `docs/reference/` (ground truth: external formats, frozen predecessors'
 docs), `docs/issues/` (bugs being chased), `docs/sessions/` (an agent session's
 state), `docs/temp/` (scratch). `bun run lint:diagrams` checks fences, mermaid
