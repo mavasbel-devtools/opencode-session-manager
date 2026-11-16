@@ -9,7 +9,7 @@ import type { CliEnvironment } from "@session-manager/infrastructure/adapters/in
 import { BunSqliteAdapter } from "@session-manager/infrastructure/adapters/outbound/sqlite/BunSqliteAdapter"
 import { captureConsole } from "@test/support/maintenance/console"
 import { fileSha, makeDatabase } from "@test/support/maintenance/database"
-import { DemandingSpacePolicy, TamperingSqlite } from "@test/support/maintenance/faults"
+import { DemandingSpacePolicy, TamperingSqlite, ThrowingHolders } from "@test/support/maintenance/faults"
 import { FakeRuntime } from "@test/support/maintenance/fakes/runtime"
 import { removeTemporary, temporaryWorkspace } from "@test/support/maintenance/temporary"
 import { heldByThisProcess, ownImage } from "@test/support/maintenance/platform"
@@ -59,6 +59,19 @@ test("run refuses while OpenCode is running and while the database is held open"
   } finally {
     held?.close()
   }
+})
+
+test("[F1 UC-1.2 negative] the wired CLI refuses when the holder check is unavailable", async () => {
+  const dbPath = join(directory, "opencode.db")
+  makeDatabase(dbPath)
+  const before = fileSha(dbPath)
+  // The guard fails closed: like every other guard refusal in this file the CLI
+  // rejects with the error (no exit code is produced), and nothing is written.
+  await assert.rejects(
+    attempt(["run", "--db", dbPath], { holders: new ThrowingHolders() }),
+    /cannot check the store holders with <stub>: exit 2/,
+  )
+  assert.equal(fileSha(dbPath), before, "the store is byte-identical")
 })
 
 test("run refuses to start when the disk cannot hold the copy", async () => {

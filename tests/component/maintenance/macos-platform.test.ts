@@ -1,6 +1,6 @@
 import { describe, it } from "bun:test"
 import assert from "node:assert/strict"
-import { chmodSync, writeFileSync } from "node:fs"
+import { chmodSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { Database } from "bun:sqlite"
 import { platformAdapters } from "@session-manager/main/cli/platform"
@@ -24,6 +24,23 @@ const fileSystem = new NodeMaintenanceFileSystemAdapter()
 function writeExitStub(directory: string, name: string, exit: number): string {
   const path = join(directory, name)
   writeFileSync(path, `#!/bin/sh\nexit ${exit}\n`)
+  chmodSync(path, 0o755)
+  return path
+}
+
+/**
+ * A stand-in `lsof`: records every argument it was given (one per line) in `argsFile`,
+ * prints `answer` (`\\n` escapes become newlines) to stdout and exits with `exit`. The
+ * recorded argv proves which targets the adapter passed: the canonical database path
+ * and the sidecars present beside it. No real `lsof` ever runs.
+ */
+function writeLsofStub(directory: string, name: string, argsFile: string, answer: string, exit: number): string {
+  const path = join(directory, name)
+  const quoted = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`
+  writeFileSync(
+    path,
+    `#!/bin/sh\nprintf '%s\\n' "$@" >> ${quoted(argsFile)}\nprintf '%b' ${quoted(answer)}\nexit ${exit}\n`,
+  )
   chmodSync(path, 0o755)
   return path
 }
@@ -70,42 +87,70 @@ describe("F1 macos-platform on darwin", () => {
   ]
   for (const store of held) {
     it(`[F1 UC-1.2] names the holder of a held store as "<comm> <pid>"`, async () => {
-      // Tension (b): the synthetic store.db path above is unheld, so real lsof names
-      // nobody. The test holds a real store open instead: an open sqlite connection
-      // keeps the file descriptor, which lsof reports as "<comm> <pid>".
+      // No real `lsof` runs: the stub prints a fixed `-Fpc` answer and records its
+      // argv, so the test proves both the parsed holder and the targets passed.
+      // WAL mode leaves -wal and -shm beside the held store while it stays open.
       const directory = temporaryWorkspace("oc-db-lsof-held-")
       let connection: Database | undefined
       try {
         const db = join(directory, "opencode.db")
         connection = new Database(db)
         connection.exec("PRAGMA journal_mode = WAL; CREATE TABLE t (x); INSERT INTO t VALUES (1)")
-        const adapters = await darwinAdapters(fileSystem, process.pid)
-        assert.match(String(adapters.holders.heldBy(db) ?? ""), /\S+ \d+/)
+        const argsFile = join(directory, "lsof.args")
+        const holders = new LsofHoldersAdapter(writeLsofStub(directory, "lsof", argsFile, "p4242\\ncopencode\\n", 0))
+        assert.equal(holders.heldBy(db), "opencode 4242")
+        const real = realpathSync(directory)
+        const seen = readFileSync(argsFile, "utf8").split("\n").filter((line) => line.length > 0)
+        assert.ok(seen.includes(join(real, "opencode.db")))
+        assert.ok(seen.includes(join(real, "opencode.db-wal")))
+        assert.ok(seen.includes(join(real, "opencode.db-shm")))
       } finally {
         connection?.close()
         removeTemporary(directory)
       }
     })
     it(`[F1 UC-1.2] checks the sidecars ${store.sidecars.join(",")} of a held store`, async () => {
-      // Tension (b): same as above. WAL mode leaves -wal and -shm beside the held store
-      // and an empty -journal stands in for the third sidecar, so every sidecar exists.
+      // Same stub shape: WAL mode leaves -wal and -shm beside the held store and an
+      // empty -journal stands in for the third sidecar, so every sidecar is passed.
       const directory = temporaryWorkspace("oc-db-lsof-held-")
       let connection: Database | undefined
       try {
         const db = join(directory, "opencode.db")
-        writeFileSync(`${db}-journal`, "")
         connection = new Database(db)
         connection.exec("PRAGMA journal_mode = WAL; CREATE TABLE t (x); INSERT INTO t VALUES (1)")
-        const holders = new LsofHoldersAdapter("/usr/sbin/lsof")
-        assert.equal(typeof holders.heldBy(db), "string")
+        // After the database is open: opening it rolls back (and deletes) a stale
+        // -journal, so the stand-in for the third sidecar is created last.
+        writeFileSync(`${db}-journal`, "")
+        const argsFile = join(directory, "lsof.args")
+        const holders = new LsofHoldersAdapter(writeLsofStub(directory, "lsof", argsFile, "p4242\\ncopencode\\n", 0))
+        assert.equal(holders.heldBy(db), "opencode 4242")
+        const real = realpathSync(directory)
+        const seen = readFileSync(argsFile, "utf8").split("\n").filter((line) => line.length > 0)
+        for (const sidecar of ["", "-wal", "-shm", "-journal"]) {
+          assert.ok(seen.includes(join(real, `opencode.db${sidecar}`)), sidecar === "" ? "db" : sidecar)
+        }
       } finally {
         connection?.close()
         removeTemporary(directory)
       }
     })
     it(`[F1 UC-1.2] runs lsof against the realpath folder of the store`, async () => {
-      const holders = new LsofHoldersAdapter("/usr/sbin/lsof")
-      assert.equal(holders.heldBy(`${store.db}-missing-copy`), null)
+      // The stub records its argv and exits 1 silent (no holder), so the test proves
+      // the adapter canonicalized the folder: the target carries the realpath.
+      const directory = temporaryWorkspace("oc-db-lsof-realpath-")
+      try {
+        const missing = join(directory, "opencode.db-missing-copy")
+        const argsFile = join(directory, "lsof.args")
+        const holders = new LsofHoldersAdapter(writeLsofStub(directory, "lsof", argsFile, "", 1))
+        assert.equal(holders.heldBy(missing), null)
+        const real = realpathSync(directory)
+        assert.deepEqual(
+          readFileSync(argsFile, "utf8").split("\n").filter((line) => line.length > 0),
+          ["-Fpc", "--", join(real, "opencode.db-missing-copy")],
+        )
+      } finally {
+        removeTemporary(directory)
+      }
     })
     it(`[F1 UC-1.2] lsof exit 1 with empty output means no holder`, () => {
       // Tension (a), same cause: /bin/true is absent on macOS, and a missing binary

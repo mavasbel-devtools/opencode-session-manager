@@ -568,7 +568,7 @@ in-process real-host tier and "live" is the real external process.
 | `live/load-built-tui.ts` | loads the built v2 TUI bundle |
 | `live/drive-tui.mjs`, `live/drive-transfer.mjs`, `live/drive-browser.mjs` | drive a real TUI (OpenCode's, or the compiled browser) in a pseudo-terminal with `node-pty` and a headless terminal |
 | `maintenance/fakes/*.ts` | stand-ins for the maintenance ports: file system, holders, processes, SQLite, output, report sink, runtime, store locks (`locks.ts`: `FakeStoreLock`, `fakeLocks`) |
-| `maintenance/faults.ts` | the declared fault-injection seams (`DemandingSpacePolicy`, `TamperingSqlite`) |
+| `maintenance/faults.ts` | the declared fault-injection seams (`DemandingSpacePolicy`, `TamperingSqlite`, `ThrowingHolders`: a holders port that always throws `HolderCheckUnavailableError`) |
 | `maintenance/database.ts` | real OpenCode-shaped databases for compaction |
 | `maintenance/repositories.ts` | real git repositories (`makeRepository`), `sha1`, read-only `query` |
 | `maintenance/console.ts`, `maintenance/temporary.ts`, `maintenance/platform.ts` | captured output, guarded temporary folders, facts about the machine |
