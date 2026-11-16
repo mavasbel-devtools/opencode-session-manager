@@ -1,12 +1,15 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { delimiter, join } from "node:path"
+import { basename, delimiter, join } from "node:path"
 
 /** What the tests need to know about the machine they run on. */
 export const onWindows = process.platform === "win32"
+export const onDarwin = process.platform === "darwin"
 
-/** The process name this test process is listed under: `node.exe` by `tasklist`, `/proc/self/comm` on Linux. */
+/** The process name this test process is listed under: `node.exe` by `tasklist`, `/proc/self/comm` on Linux, the executable basename on darwin (no `/proc`). */
 export function ownImage(): string {
-  return onWindows ? "node.exe" : readFileSync("/proc/self/comm", "utf8").trim()
+  if (onWindows) return "node.exe"
+  if (onDarwin) return basename(process.execPath)
+  return readFileSync("/proc/self/comm", "utf8").trim()
 }
 
 /**

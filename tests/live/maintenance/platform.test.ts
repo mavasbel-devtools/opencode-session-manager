@@ -1,7 +1,8 @@
 import { describe, it, test } from "bun:test"
 import assert from "node:assert/strict"
-import { existsSync } from "node:fs"
-import { homedir } from "node:os"
+import { closeSync, existsSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
+import { basename, join } from "node:path"
 import { defaultDatabasePath } from "@session-manager/domain/model/Database"
 import { platformAdapters } from "@session-manager/main/cli/platform"
 import { darwinAdapters } from "@session-manager/main/darwin-container"
@@ -32,9 +33,15 @@ describe.skipIf(process.platform !== "darwin")("[dep:ps] darwin process listing"
     const running = adapters.processes.list(adapters.image)
     assert.ok(Array.isArray(running))
     assert.equal(adapters.image, "opencode")
+    const selfImage = basename(process.execPath)
+    const self = adapters.processes.list(selfImage)
+    assert.ok(
+      self.some((entry) => entry.pid === process.pid),
+      `this test process ${process.pid} is listed under its own image name ${selfImage}`,
+    )
   })
   it("L-PS-1 negative: ps exits non-zero raises a process-list error and writes nothing", () => {
-    const ps = new PsProcessListAdapter("/bin/false")
+    const ps = new PsProcessListAdapter("/usr/bin/false")
     assert.throws(() => ps.list("opencode"), /ps/)
   })
 })
@@ -43,19 +50,35 @@ describe.skipIf(process.platform !== "darwin")("[dep:lsof] darwin holder check",
   it("L-LSOF-1 names the holder of a store this process holds open", async () => {
     const adapters = await darwinAdapters(new NodeMaintenanceFileSystemAdapter(), process.pid)
     assert.ok(adapters.holders instanceof LsofHoldersAdapter)
-    assert.equal(typeof adapters.holders.heldBy, "function")
+    const directory = mkdtempSync(join(tmpdir(), "opencode-sm-lsof-"))
+    try {
+      const store = join(directory, "store.db")
+      writeFileSync(store, "")
+      const fd = openSync(store, "r")
+      try {
+        const holder = adapters.holders.heldBy(store)
+        assert.ok(
+          holder !== null && holder.split(", ").some((entry) => entry.endsWith(` ${process.pid}`)),
+          `temp store ${store} is reported as held by this process ${process.pid} (holders: ${holder})`,
+        )
+      } finally {
+        closeSync(fd)
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
   })
   it("L-LSOF-1 reports no holder once the store is released", () => {
     const holders = new LsofHoldersAdapter("/usr/sbin/lsof")
-    assert.equal(holders.heldBy("/Users/alice/.local/share/opencode/opencode.db-missing-copy"), null)
+    assert.equal(holders.heldBy(join(tmpdir(), "opencode-sm-lsof-released.db")), null)
   })
   it("L-LSOF-1 negative: missing lsof raises HolderCheckUnavailableError and writes nothing", () => {
     const holders = new LsofHoldersAdapter("/no/such/lsof")
-    assert.throws(() => holders.heldBy("/Users/alice/.local/share/opencode/opencode.db"), /HolderCheckUnavailableError/)
+    assert.throws(() => holders.heldBy(join(tmpdir(), "opencode-sm-lsof-unchecked.db")), /HolderCheckUnavailableError/)
   })
   it("L-LSOF-1 negative: lsof exit 1 with no output means no holder", () => {
-    const holders = new LsofHoldersAdapter("/bin/true")
-    assert.equal(holders.heldBy("/Users/alice/.local/share/opencode/opencode.db"), null)
+    const holders = new LsofHoldersAdapter("/usr/bin/false")
+    assert.equal(holders.heldBy(join(tmpdir(), "opencode-sm-lsof-released.db")), null)
   })
 })
 

@@ -100,6 +100,7 @@ describe("hexagonal architecture", () => {
     const roots = files.filter((file) => /^main\/\w+-container\.ts$/.test(relative(file))).map(relative)
     expect(roots).toEqual([
       "main/cli-container.ts",
+      "main/darwin-container.ts",
       "main/linux-container.ts",
       "main/server-container.ts",
       "main/tui-container.ts",

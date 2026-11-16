@@ -13,5 +13,5 @@ preload = ["@opentui/solid/preload", "./tests/support/no-herdr.ts"]
 coverage = true
 coverageReporter = ["text"]
 coverageSkipTestFiles = true
-coveragePathIgnorePatterns = ["tests/**", "dist/**", "build/**", "scripts/**", "**/*.test.ts", "**/*.test.tsx", "src/infrastructure/adapters/outbound/platform/linux/**", "src/main/linux-container.ts"]
+coveragePathIgnorePatterns = ["tests/**", "dist/**", "build/**", "scripts/**", "**/*.test.ts", "**/*.test.tsx", "src/infrastructure/adapters/outbound/platform/darwin/**", "src/infrastructure/adapters/outbound/platform/linux/**", "src/main/darwin-container.ts", "src/main/linux-container.ts"]
 coverageThreshold = { lines = 1.0, functions = 1.0 }

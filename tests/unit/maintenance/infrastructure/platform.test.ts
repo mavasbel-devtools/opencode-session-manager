@@ -4,6 +4,8 @@ import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "
 import { join } from "node:path"
 import { Database } from "bun:sqlite"
 import { UnsupportedPlatformError } from "@session-manager/domain/errors/UnsupportedPlatformError"
+import { LsofHoldersAdapter } from "@session-manager/infrastructure/adapters/outbound/platform/darwin/LsofHoldersAdapter"
+import { PsProcessListAdapter } from "@session-manager/infrastructure/adapters/outbound/platform/darwin/PsProcessListAdapter"
 import { ProcFdHoldersAdapter } from "@session-manager/infrastructure/adapters/outbound/platform/linux/ProcFdHoldersAdapter"
 import { ProcProcessListAdapter } from "@session-manager/infrastructure/adapters/outbound/platform/linux/ProcProcessListAdapter"
 import { RenameProbeHoldersAdapter } from "@session-manager/infrastructure/adapters/outbound/platform/win32/RenameProbeHoldersAdapter"
@@ -144,6 +146,11 @@ test.skipIf(!onLinux)("ProcFdHoldersAdapter sees a real open connection, through
 
 test("platformAdapters wires each supported platform and refuses any other", async () => {
   const fileSystem = new FakeFileSystem()
+  const darwin = await platformAdapters("darwin", fileSystem, 1)
+  assert.ok(darwin.processes instanceof PsProcessListAdapter)
+  assert.ok(darwin.holders instanceof LsofHoldersAdapter)
+  assert.equal(darwin.image, "opencode")
+
   const linux = await platformAdapters("linux", fileSystem, 1)
   assert.ok(linux.processes instanceof ProcProcessListAdapter)
   assert.ok(linux.holders instanceof ProcFdHoldersAdapter)
@@ -154,11 +161,11 @@ test("platformAdapters wires each supported platform and refuses any other", asy
   assert.ok(windows.holders instanceof RenameProbeHoldersAdapter)
   assert.equal(windows.image, "opencode.exe")
 
-  assert.deepEqual(SUPPORTED_PLATFORMS, ["linux", "win32"])
+  assert.deepEqual(SUPPORTED_PLATFORMS, ["darwin", "linux", "win32"])
   await assert.rejects(platformAdapters("toString", fileSystem, 1), UnsupportedPlatformError)
-  await assert.rejects(platformAdapters("darwin", fileSystem, 1), (error: unknown) => {
+  await assert.rejects(platformAdapters("freebsd", fileSystem, 1), (error: unknown) => {
     assert.ok(error instanceof UnsupportedPlatformError)
-    assert.equal(error.message, "unsupported platform: darwin (supported: linux, win32)")
+    assert.equal(error.message, "unsupported platform: freebsd (supported: darwin, linux, win32)")
     return true
   })
 })

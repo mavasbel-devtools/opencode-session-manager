@@ -491,7 +491,7 @@ messages present, row counts), then replaces the target store by renames, the
 original kept in `context-sync-backup-<timestamp>/` beside it:
 `opencode-session-manager rollback <backupDir> --db <context.db>` undoes it.
 Applying refuses while any process holds the target store open (OpenCode with
-Magic Context does): close OpenCode and run `opencode service stop` first.
+Magic Context does): on macOS quit the OpenCode app or TUI, otherwise close OpenCode, and run `opencode service stop` first.
 `--dry-run` builds and checks the copy without touching the target.
 
 ### Moving sessions whose folders moved: `relocate`
@@ -698,8 +698,8 @@ flowchart LR
 ```
 
 The CLI has its own composition root, `src/main/cli-container.ts`, plus one
-per operating system (`src/main/linux-container.ts`, `src/main/win32-container.ts`),
-loaded on demand by `src/main/cli/platform.ts`. `CliRouter` sends each command
+per operating system (`src/main/darwin-container.ts`, `src/main/linux-container.ts`, `src/main/win32-container.ts`),
+loaded on demand by `src/main/cli/platform.ts`. The CLI runs on macOS (`darwin`), Linux and Windows: on macOS it lists processes with `/bin/ps` and names a store's holders with `/usr/sbin/lsof`, refusing the write when `lsof` is unavailable. `CliRouter` sends each command
 family to its inbound adapter. Database maintenance:
 
 ```mermaid
@@ -842,8 +842,8 @@ home, `--old-context` an older `context.db`. Each must be standalone (a backup o
 `VACUUM INTO` copy); a store with a non-empty `-wal` beside it is refused.
 
 `bun run coverage` requires 100 % lines and functions on every `src` file, in the
-unit and the e2e tier separately. The e2e gate is per platform: each platform's
-run gates every file except the other platforms' adapters and containers. The
+unit and the e2e tier separately. The e2e gate is per platform (`bunfig.coverage.e2e-darwin.toml`, `bunfig.coverage.e2e-linux.toml`, `bunfig.coverage.e2e-win32.toml`): each platform's
+run gates every file except the other platforms' adapters and containers. A release needs the e2e gate green on macOS, Linux and Windows. The
 live tier needs `node` (for the pseudo-terminal).
 
 ### Environment variables

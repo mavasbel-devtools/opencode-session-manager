@@ -16,7 +16,7 @@ code is wrong until one of them is deliberately changed.
 | deployed at (v2) | `<plugins>/session-manager/` (`server.js`, `tui.js`) | auto-discovered; never listed in config |
 | build outputs | `dist/v2/{server,tui}.js` | the entrypoints the host loads |
 | CLI | `opencode-session-manager` (`dist/cli/`, `bun build --compile`), entry `src/main/cli/cli.ts` | `<preflight\|rehearse\|run\|rollback <backupDir>> [--db <path>] [--keep]`, `rollback <backupDir> [--db <path>]...` (one or several stores), `sync --from <dataHome> --to <dataHome> [--map <from>=<to>]... (--session <id>... \| --all) [--prefer further\|keep\|replace] [--diverged skip\|fork] [--context all\|sessions] [--strict] [--dry-run]`, `relocate [--data <dataHome>] (--map <from>=<to> \| --rename <folder>=<name> \| --relink)... (--session <id>... \| --all) [--dry-run] [--json]`, `fork --session <id> [--before <messageId>] [--server <url>] [--json]`, `verify [--data <dataHome>] [--session <id>]... [--behind <messages>] [--json]` (read-only), `sessions [--data <dataHome>] [--json]` (read-only), `context copy --from <context.db> --to <file>`, `context sync --from <dataHome> --to <dataHome> (--session <id>... \| --all) [--prefer keep\|further\|replace \| --replace] [--context all\|sessions] [--strict] [--dry-run]`, `context wrapup\|recomp --session <id>... [--data <dataHome>] [--keep <messages>] [--server <url>] [--no-wait] [--timeout <minutes>] [--json]`, `tui [--left <dataHome> \| --left-db <db> [--left-context <db>]] [--right …] [--map <from>=<to>]... [--offline]` (session browser; its queue applies whole-session syncs) |
-| CLI platforms | Linux and Windows (`linux`, `win32`) | others are refused (`UnsupportedPlatformError`) |
+| CLI platforms | macOS, Linux and Windows (`darwin`, `linux`, `win32`) — darwin lists processes with `/bin/ps` and holders with `/usr/sbin/lsof` | others are refused (`UnsupportedPlatformError`) |
 | runtime | Bun 1.4 (`bun:sqlite`); the plugin bundles and the CLI have no runtime dependencies | — |
 | licence | MIT © mavasbel | — |
 
@@ -52,7 +52,7 @@ The single source of the surface in `src` is `src/domain/tool/SessionIdToolDefin
    (`opencode`, `opencode.exe` on Windows) and while any process holds the file:
    on Linux the `/proc/<pid>/fd` links of every process are compared with the
    database and its `-wal`/`-shm`/`-journal` sidecars (renaming an open file
-   succeeds there, so a rename proves nothing); on Windows a rename probe is
+   succeeds there, so a rename proves nothing); on macOS `lsof` names the processes holding the database or its existing sidecars open, and an unavailable `lsof` refuses the write instead of guessing; on Windows a rename probe is
    refused with EBUSY.
 4. A verification failure **aborts before the swap** and leaves the originals
    untouched; the failed copy is kept beside the database for inspection.
@@ -200,7 +200,7 @@ import graph and fails if a `.tsx` file or `tui-container.ts` appears in it.
 Code for one operating system lives only in
 `src/infrastructure/adapters/outbound/platform/<platform>/` and is wired only by
 `src/main/<platform>-container.ts`, which `src/main/cli/platform.ts` imports on
-demand (`await import`), so one platform never loads another's code. Linux:
+demand (`await import`), so one platform never loads another's code. `darwin` (macOS): `PsProcessListAdapter` (`/bin/ps -axo pid=,comm=`) and `LsofHoldersAdapter` (`/usr/sbin/lsof -Fpc`), failing closed with `HolderCheckUnavailableError` when `lsof` is unavailable. Linux:
 `ProcProcessListAdapter` (`/proc/<pid>/comm`) and `ProcFdHoldersAdapter`
 (`/proc/<pid>/fd`). Windows: `TasklistAdapter` and `RenameProbeHoldersAdapter`.
 Both take their system root or executable as a constructor argument, so the unit
@@ -355,7 +355,7 @@ Areas: **plugin** (session id, transfer), **maintenance** (compaction),
 **`src/domain/errors`** — one class per file:
 `DatabaseHeldError.ts`, `DatabaseNotFoundError.ts`, `InsufficientSpaceError.ts`,
 `MissingOriginalError.ts`, `ProcessRunningError.ts`, `SwapFailedError.ts`,
-`TargetExistsError.ts`, `UnsupportedPlatformError.ts`, `StoreLockedError.ts` (maintenance);
+`TargetExistsError.ts`, `UnsupportedPlatformError.ts`, `HolderCheckUnavailableError.ts`, `StoreLockedError.ts` (maintenance);
 `MagicContextFormatMismatchError.ts`, `MagicContextTooNewError.ts`,
 `MagicContextUnavailableError.ts`, `MagicContextUpgradeError.ts`,
 `ProfileUnreadableError.ts`, `SyncVerificationError.ts`,
@@ -473,6 +473,7 @@ program); `SessionStorePort.ts`, `MagicContextStorePort.ts`,
 | `magic-context/MagicContextIdentityAdapter.ts` | Magic Context's project identity of a folder |
 | `project/OpenCodeGitIdentity.ts` | how OpenCode 2.0.26 names a git repository's project (`origin` remote only, the id stored in `<git-common-dir>/opencode`, the first root commit in sorted order) |
 | `project/GitProjectIdentityAdapter.ts` | OpenCode 2's project id of a folder (outside a repository: `sha1("directory:" + realpath)`) |
+| `platform/darwin/PsProcessListAdapter.ts`, `platform/darwin/LsofHoldersAdapter.ts` | macOS: running processes from `/bin/ps` and file holders from `/usr/sbin/lsof` (fail closed) |
 | `platform/linux/ProcProcessListAdapter.ts`, `platform/linux/ProcFdHoldersAdapter.ts`, `platform/linux/ProcFs.ts` | Linux: running processes and file holders from `/proc` |
 | `platform/win32/TasklistAdapter.ts`, `platform/win32/RenameProbeHoldersAdapter.ts` | Windows: `tasklist` and the rename probe |
 | `fs/NodeMaintenanceFileSystemAdapter.ts` | the program's file operations |
@@ -493,7 +494,7 @@ program); `SessionStorePort.ts`, `MagicContextStorePort.ts`,
 
 **`src/main`** — composition roots and entries: `server-container.ts`,
 `tui-container.ts`, `cli-container.ts`,
-`linux-container.ts`, `win32-container.ts`, `plugin-id.ts` (plugin ids);
+`darwin-container.ts`, `linux-container.ts`, `win32-container.ts`, `plugin-id.ts` (plugin ids);
 `v2/server.ts`, `v2/tui.ts`; `cli/cli.ts` (the
 program's entry), `cli/platform.ts` (loads one platform's container).
 
@@ -591,7 +592,7 @@ in-process real-host tier and "live" is the real external process.
 require 100 % lines and functions on every `src` file. The e2e gate is per
 platform: the real platform adapters only work on their own platform, so each
 platform's e2e run leaves the other platforms' adapter folders and containers to
-theirs, and a release needs the e2e gate green on Linux and on Windows. Bun
+theirs, and a release needs the e2e gate green on macOS, Linux and Windows. Bun
 instruments only loaded files, so each measured tier has a completeness test
 that imports every `src` file (the e2e one, every file of its platform). Never claim coverage without reading the report. `bun run test:granularity` (`scripts/test-granularity.mjs`) parses the product tree's use-case table and fails on any missing component, live or e2e scenario. There are no
 coverage-ignore comments: unreachable code is removed by code shape.

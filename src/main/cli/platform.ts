@@ -20,6 +20,7 @@ export type PlatformFactory = (fileSystem: MaintenanceFileSystemPort, pid: numbe
  * platform, so the e2e coverage gate measures each platform's files on that platform only.
  */
 const LOADERS: Readonly<Record<string, () => Promise<PlatformFactory>>> = {
+  darwin: async () => (await import("@session-manager/main/darwin-container")).darwinAdapters,
   linux: async () => (await import("@session-manager/main/linux-container")).linuxAdapters,
   win32: async () => (await import("@session-manager/main/win32-container")).win32Adapters,
 }
