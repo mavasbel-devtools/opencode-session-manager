@@ -22,6 +22,7 @@ import { OpenCode2HostAdapter } from "@session-manager/infrastructure/adapters/o
 import { HostThemePaletteV2Adapter } from "@session-manager/infrastructure/adapters/outbound/tui/HostThemePaletteV2Adapter"
 import { SystemClockAdapter } from "@session-manager/infrastructure/adapters/outbound/system/SystemClockAdapter"
 import { SystemHomeDirectoryAdapter } from "@session-manager/infrastructure/adapters/outbound/system/SystemHomeDirectoryAdapter"
+import { JsonlRestoreDiagnosticsAdapter } from "@session-manager/infrastructure/adapters/outbound/system/JsonlRestoreDiagnosticsAdapter"
 import { OpenTuiSidebarViewAdapter } from "@session-manager/infrastructure/adapters/outbound/tui/OpenTuiSidebarViewAdapter"
 import { RestoreAfterReconnectUseCase } from "@session-manager/application/RestoreAfterReconnectUseCase"
 import { ReconnectRestoreV2Adapter } from "@session-manager/infrastructure/adapters/inbound/tui/ReconnectRestoreV2Adapter"
@@ -46,6 +47,10 @@ export interface TuiContainer {
 
 /** How often the reconnect guard reads the open route. */
 const RECONNECT_RESTORE_SCHEDULE = { pollMilliseconds: 250 }
+
+/** Where the local restore diagnostics land: one `<pid>.jsonl` per TUI process, for the field capture. */
+const RESTORE_DIAGNOSTICS_FOLDER =
+  "/private/var/folders/_m/jyv5nmsn4y305mjjcm_4fq240000gn/T/opencode/ses_e1d98da34ffeuTvX4mEcQYh0R7/home-reset-capture/diag"
 
 /** The open session's title is read four times a second and resent every ten seconds; Herdr answers within a second. */
 const PANE_TITLE_SCHEDULE = { pollMilliseconds: 250, refreshEvery: 40 }
@@ -84,12 +89,15 @@ export function createTuiContainer(
     },
   )
   const timer = new SystemTimerAdapter()
+  // Local-only field capture: the one path every restore decision and re-sync error is written to.
+  const diagnostics = new JsonlRestoreDiagnosticsAdapter(RESTORE_DIAGNOSTICS_FOLDER, process.pid)
   return {
     reconnectRestore: {
       register: (context) =>
         new ReconnectRestoreV2Adapter(
-          new RestoreAfterReconnectUseCase(new V2SessionNavigatorAdapter(context), timer),
+          new RestoreAfterReconnectUseCase(new V2SessionNavigatorAdapter(context, diagnostics), timer, diagnostics),
           RECONNECT_RESTORE_SCHEDULE,
+          diagnostics,
         ).register(context),
     },
     sidebar: new SessionIdSidebarSlotV2Adapter(

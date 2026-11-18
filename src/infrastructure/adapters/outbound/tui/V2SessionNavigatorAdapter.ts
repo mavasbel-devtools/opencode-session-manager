@@ -1,3 +1,5 @@
+import { errorFacts } from "@session-manager/domain/model/ErrorFacts";
+import type { RestoreDiagnosticsPort } from "@session-manager/domain/ports/outbound/RestoreDiagnosticsPort";
 import type { RestoreNotice, SessionNavigatorPort, VerifyResult } from "@session-manager/domain/ports/outbound/SessionNavigatorPort";
 import type { V2TuiContext } from "@session-manager/infrastructure/host/V2TuiContext";
 
@@ -21,7 +23,10 @@ function isSessionNotFound(error: unknown): boolean {
  * or the router; the adapter skips what the host does not offer.
  */
 export class V2SessionNavigatorAdapter implements SessionNavigatorPort {
-  constructor(private readonly context: V2TuiContext) {}
+  constructor(
+    private readonly context: V2TuiContext,
+    private readonly diagnostics?: RestoreDiagnosticsPort,
+  ) {}
 
   private get stillHome(): boolean {
     return this.context.ui.router.current?.().type === "home";
@@ -31,6 +36,7 @@ export class V2SessionNavigatorAdapter implements SessionNavigatorPort {
     try {
       await this.context.data.session.sync?.(sessionID);
     } catch (error: unknown) {
+      this.diagnostics?.record({ kind: "verify-error", sessionID, error: errorFacts(error) });
       return isSessionNotFound(error) ? "missing" : "failed";
     }
     return "exists";

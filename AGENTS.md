@@ -419,6 +419,7 @@ definitions).
 | `LocationRepair.ts` | plugin | explicit online repair plans, skips, and reports |
 | `GitWorktree.ts` | plugin, sessions | the Git work tree a folder belongs to as its `.git` entries describe it, repair plans, link outcomes |
 | `ReconnectRestore.ts` | sessions | the pure reconnect-restore trigger (`decideRestore`): the open session, the last reconnect, deletions and recent restores → `none` / `verify` / `navigate` / `giveUp`; `WINDOW` 10000, `RESTORE_LIMIT` 3 per 60 s, `VERIFY_BACKOFF` 500/1000/2000/4000/8000 |
+| `ErrorFacts.ts` | sessions | `errorFacts`: the loggable face of a thrown value — `name`, `_tag` as `tag`, `message`, and up to 8 causes (`name`, `message`, `code`); total (a non-object reads as its text, a throwing getter is skipped, a cycle stops) |
 | `Verify.ts` | sessions | `verify`: finding kinds and their severity, a session's Magic Context vitals, the report and its text (`verifyLines`) |
 | `Build.ts` | maintenance | the six checks of a compacted copy |
 | `Database.ts` | maintenance | page statistics, schema, header and per-table fingerprints of a database |
@@ -503,7 +504,7 @@ program); `SessionStorePort.ts`, `MagicContextStorePort.ts`,
 `MagicContextSyncStorePort.ts`, `SessionSyncStorePort.ts`, `MagicContextReleasePort.ts`,
 `MagicContextIdentityPort.ts`, `MagicContextConfigPort.ts`, `PublishedVersionPort.ts`, `OpencodeServerPort.ts`,
 `MagicContextProgressPort.ts`, `TimerPort.ts`, `IdentifiersPort.ts`, `RelocationStorePort.ts`,
-`MagicContextRelocationStorePort.ts`, `SessionNavigatorPort.ts` (sessions); `SessionHostPort.ts`, `FileSystemPort.ts`, `LocationRepairMappingsPort.ts`,
+`MagicContextRelocationStorePort.ts`, `SessionNavigatorPort.ts`, `RestoreDiagnosticsPort.ts` (sessions); `SessionHostPort.ts`, `FileSystemPort.ts`, `LocationRepairMappingsPort.ts`,
 `KnownDirectoriesPort.ts`, `HomeDirectoryPort.ts`, `ThemePalettePort.ts`, `DirectoryListingPort.ts`,
 `SidebarViewPort.ts`, `PaneMetadataPort.ts`, `GitWorktreePort.ts` (plugin);
 `FilesPort.ts` (read bytes, mode-keeping one-step replace, list by extension),
@@ -622,6 +623,7 @@ alive), `FollowLockPort.ts` (one `follow` run at a time) (patches).
 | `sqlite/BunMagicContextProgressAdapter.ts` | a session's Magic Context progress (summaries, reach, wrapup marker, lease, staged recomp rows, historian runs since a moment), read-only |
 | `system/OpencodeIdentifiersAdapter.ts` | new session ids, message bases and slugs in OpenCode's format (for offline forks) |
 | `system/SystemTimerAdapter.ts` | waiting between looks at a running rebuild (tests pass a timer that does not wait) |
+| `system/JsonlRestoreDiagnosticsAdapter.ts` | the local-only restore capture: one JSON object per line in `<folder>/<pid>.jsonl` (`at`, `pid`, the event), created private to the user, synchronous, swallowing every write error so a diagnostic never reaches the TUI; wired to one fixed folder in `tui-container.ts` |
 | `npm/NpmRegistryAdapter.ts` | a package's `latest` dist-tag on an npm registry (time-limited) |
 | `magic-context/MagicContextIdentityAdapter.ts` | Magic Context's project identity of a folder |
 | `project/OpenCodeGitIdentity.ts` | how OpenCode 2.0.26 names a git repository's project (`origin` remote only, the id stored in `<git-common-dir>/opencode`, the first root commit in sorted order) |

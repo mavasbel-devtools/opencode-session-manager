@@ -19,8 +19,13 @@
 // - it3 [UC-R3N]: S removed beforehand via `session.remove`,
 //   `stall-then-404` → the TUI starts home and stays `OpenCode` for 20 s
 //   (verify would reject SessionNotFoundError → no restore).
+// - it4 [UC-R3N]: S removed while the event stream is stalled, so the route
+//   really is a session the guard watched; `stall-then-404` → the re-sync
+//   eats the one-shot 404 and the route goes home, the guard verifies
+//   against the upstream and gets the real 404 → stays `OpenCode` for 20 s.
+//   The diagnostic build's capture must hold that verify's `verify-error`.
 import { afterAll, beforeAll, describe, expect, it } from "bun:test"
-import { appendFile, mkdir, mkdtemp, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { startIsolatedHost, type IsolatedHost } from "@test/support/live/isolated-host"
@@ -32,6 +37,12 @@ const SESSION = `osm-live-${process.pid}`
 /** Reconnect-adjacency window of the guard (domain ReconnectRestore.WINDOW). */
 const WINDOW_MS = 10_000
 const EVIDENCE = process.env["OPENCODE_SM_EVIDENCE"] ?? path.join(os.tmpdir(), "osm-reconnect-live-evidence")
+// The diagnostic build's baked capture folder (`src/main/tui-container.ts`,
+// `RESTORE_DIAGNOSTICS_FOLDER`): one `<pid>.jsonl` per TUI process. Used only
+// on the never-merged branch `chore-restore-diagnostics`, read here as evidence
+// and never written by this test.
+const DIAG_FOLDER =
+  "/private/var/folders/_m/jyv5nmsn4y305mjjcm_4fq240000gn/T/opencode/ses_e1d98da34ffeuTvX4mEcQYh0R7/home-reset-capture/diag"
 
 let host: IsolatedHost | undefined
 let herdrHome = ""
@@ -101,12 +112,72 @@ async function stopPane(paneID: string): Promise<void> {
   await herdr("pane", "send-keys", paneID, "ctrl+c").catch(() => undefined)
 }
 
+interface CapturedLine {
+  readonly file: string
+  readonly line: string
+  readonly record: Record<string, unknown>
+}
+
+/** Every line of every capture file, read defensively: a missing folder or an unreadable file is just no line. */
+async function readCapture(): Promise<CapturedLine[]> {
+  const files = await readdir(DIAG_FOLDER).catch((): string[] => [])
+  const captured: CapturedLine[] = []
+  for (const file of files.filter((name) => name.endsWith(".jsonl")).sort()) {
+    const text = await readFile(path.join(DIAG_FOLDER, file), "utf8").catch(() => "")
+    for (const line of text.split("\n")) {
+      if (line.trim() === "") continue
+      let record: Record<string, unknown> = {}
+      try {
+        record = JSON.parse(line) as Record<string, unknown>
+      } catch {
+        // A garbled line is still quoted in the failure message.
+      }
+      captured.push({ file, line, record })
+    }
+  }
+  return captured
+}
+
+/** The error facts of a captured line as one searchable text: the real 404 carries `SessionNotFoundError` in its `tag`. */
+function errorText(record: Record<string, unknown>): string {
+  const error = record["error"]
+  return error === undefined || error === null ? "" : JSON.stringify(error)
+}
+
+/** The evidence the capture must hold: a rejected verify whose error is the real `SessionNotFoundError`. */
+function isNotFoundLine(record: Record<string, unknown>): boolean {
+  const rejected = record["kind"] === "verify-error" || (record["kind"] === "resync-result" && record["ok"] === false)
+  return rejected && errorText(record).includes("SessionNotFoundError")
+}
+
+/**
+ * The capture's evidence that the guard's verify really reached the server and
+ * was rejected with the real `SessionNotFoundError`. Evidence only: one read,
+ * never a retry, never a wait — a `deleted`-only capture fails the test with
+ * every captured line that names this session quoted in the message.
+ */
+async function assertVerifyRecorded(sessionID: string): Promise<void> {
+  const captured = await readCapture()
+  const found = captured.some((entry) => entry.record["sessionID"] === sessionID && isNotFoundLine(entry.record))
+  if (found) return
+  const own = captured.filter((entry) => entry.line.includes(sessionID)).map((entry) => `${entry.file}: ${entry.line}`)
+  const inventory = captured.map((entry) => `${entry.file}: ${String(entry.record["kind"])}`)
+  const message = [
+    `no verify-error carrying SessionNotFoundError for ${sessionID} in ${DIAG_FOLDER}`,
+    own.length > 0 ? `lines naming ${sessionID}:\n${own.join("\n")}` : `no captured line names ${sessionID}`,
+    `every captured line (${captured.length}):\n${inventory.join("\n") || "(none)"}`,
+  ].join("\n")
+  const missing: boolean = !found
+  expect(missing, message).toBe(false)
+}
+
 describe.skipIf(!executable)("restore after reconnect home-reset (live guard)", () => {
   beforeAll(async () => {
     await mkdir(EVIDENCE, { recursive: true })
     await writeFile(path.join(EVIDENCE, "live-it1-titles.log"), "")
     await writeFile(path.join(EVIDENCE, "live-it2-titles.log"), "")
     await writeFile(path.join(EVIDENCE, "live-it3-titles.log"), "")
+    await writeFile(path.join(EVIDENCE, "live-it4-titles.log"), "")
     host = await startIsolatedHost("opencode-session-manager-reconnect-")
     // Unix socket paths are limited to ~108 bytes, so Herdr's folder stays short.
     herdrHome = await mkdtemp(path.join(os.tmpdir(), "osm-h-"))
@@ -257,4 +328,59 @@ describe.skipIf(!executable)("restore after reconnect home-reset (live guard)", 
     await stopPane(paneID)
     proxy.stop()
   }, 180_000)
+
+  it("leaves a session that vanished during the stall home when the verify 404s [UC-R3N]", async () => {
+    const title = "Reconnect restore live R4"
+    const expected = `OC | ${title}`
+    const sessionID = await createTitledSession(title)
+    const proxy = startFaultProxy({ upstream: host!.url, targetSessionID: sessionID })
+    proxies.push(proxy)
+    // Mount stalled (the initial REST syncs pass, only the event stream
+    // stalls like it1): the session route is up, and while the stream is
+    // stalled no `session.deleted` can reach the TUI, so the guard really
+    // sees a session vanish.
+    proxy.setMode("stall")
+    const paneID = await startTuiInNewPane(sessionID, proxy.url, "live-r4")
+
+    await untilTitle(paneID, "it4", (seen) => seen === expected, 90_000, 1_000)
+
+    // Arm the one-shot 404 for the target GET, then remove the session. The
+    // 45 s watchdog fires the reconnect; the re-sync's GET eats the one-shot
+    // 404 and the route goes home. The guard starts a verify (the
+    // session→home transition is inside WINDOW and the TUI never saw the
+    // deletion), and that GET passes through to the upstream, whose real 404
+    // is the SessionNotFoundError the capture must hold.
+    proxy.setMode("stall-then-404")
+    const removed = await host!.opencode(["api", "session.remove", "--param", `sessionID=${sessionID}`])
+    expect(removed.exitCode).toBe(0)
+    const removedAt = Date.now()
+    await logTitle("it4", `${removedAt} session-removed`)
+
+    await untilTitle(paneID, "it4", (seen) => seen === "OpenCode", 150_000)
+
+    const settledAt = Date.now()
+    const deadline = settledAt + 20_000
+    while (Date.now() < deadline) {
+      const seen = await terminalTitle(paneID).catch(() => null)
+      await logTitle("it4", `${Date.now()} title=${seen}`)
+      expect(seen).toBe("OpenCode")
+      await Bun.sleep(1_000)
+    }
+
+    // The one-shot 404 (the re-sync) and the verify's upstream 404; the route
+    // never loads the removed session successfully again.
+    const targetPath = `/api/session/${sessionID}`
+    const targetGets = proxy.requests().filter((entry) => entry.method === "GET" && entry.path === targetPath)
+    const notFounds = targetGets.filter((entry) => entry.status === 404)
+    expect(notFounds.length).toBeGreaterThanOrEqual(2)
+    const first404 = notFounds[0]!
+    expect(targetGets.filter((entry) => entry.status === 200 && entry.ts > first404.ts)).toEqual([])
+
+    await assertVerifyRecorded(sessionID)
+
+    await writeFile(path.join(EVIDENCE, "live-it4-fp.jsonl"), proxy.requests().map((entry) => JSON.stringify(entry)).join("\n") + "\n")
+    console.log(`reconnect-restore-evidence ${JSON.stringify({ it: 4, sessionID, removedAt, settledAt })}`)
+    await stopPane(paneID)
+    proxy.stop()
+  }, 400_000)
 })

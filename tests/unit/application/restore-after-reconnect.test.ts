@@ -7,6 +7,7 @@ import type {
   SessionNavigatorPort,
   VerifyResult,
 } from "@session-manager/domain/ports/outbound/SessionNavigatorPort"
+import type { RestoreDiagnosticsPort } from "@session-manager/domain/ports/outbound/RestoreDiagnosticsPort"
 import type { TimerPort } from "@session-manager/domain/ports/outbound/TimerPort"
 
 type Script = VerifyResult | Promise<VerifyResult>
@@ -42,12 +43,29 @@ class FakeTimer implements TimerPort {
   }
 }
 
+/** Outbound stand-in: keeps every diagnostic event in the order the loop recorded it. */
+class FakeDiagnostics implements RestoreDiagnosticsPort {
+  readonly events: Array<Readonly<Record<string, unknown>>> = []
+
+  record(event: Readonly<Record<string, unknown>>): void {
+    this.events.push(event)
+  }
+
+  kinds(): string[] {
+    return this.events.map((event) => String(event.kind))
+  }
+
+  aborts(): unknown[] {
+    return this.events.filter((event) => event.kind === "abort").map((event) => event.reason)
+  }
+}
+
 const flush = () => Bun.sleep(20)
 
-function setup(script?: Script[]) {
+function setup(script?: Script[], diagnostics?: RestoreDiagnosticsPort) {
   const navigator = new FakeNavigator(script)
   const timer = new FakeTimer()
-  const useCase: RestoreAfterReconnectPort = new RestoreAfterReconnectUseCase(navigator, timer)
+  const useCase: RestoreAfterReconnectPort = new RestoreAfterReconnectUseCase(navigator, timer, diagnostics)
   return { navigator, timer, useCase }
 }
 
@@ -186,6 +204,99 @@ describe("RestoreAfterReconnectUseCase", () => {
     expect(navigator.verifies).toEqual(["ses_a"])
     expect(navigator.opens).toEqual([])
     expect(navigator.notices).toEqual([])
+  })
+
+  it("[UC-R1] records the route, the reconnect, the verify and the restore it decided", async () => {
+    const diagnostics = new FakeDiagnostics()
+    const { navigator, useCase } = setup(undefined, diagnostics)
+    await restoreOnce(useCase, "ses_a")
+    expect(diagnostics.kinds()).toEqual(["route", "connected", "route", "verify", "restore"])
+    expect(diagnostics.events[1]).toMatchObject({ kind: "connected", state: { lastSession: "ses_a" } })
+    expect(diagnostics.events[3]).toMatchObject({ kind: "verify", sessionID: "ses_a", attempt: 0, result: "exists" })
+    expect(diagnostics.events[4]).toMatchObject({ kind: "restore", sessionID: "ses_a" })
+    // The capture never adds an open, a notice or a delay of its own.
+    expect([navigator.opens, navigator.notices]).toEqual([["ses_a"], [expect.objectContaining({ variant: "success" })]])
+  })
+
+  it("[UC-R3N] records the deletion the host reported", () => {
+    const diagnostics = new FakeDiagnostics()
+    const { useCase } = setup(undefined, diagnostics)
+    useCase.observeDeleted("ses_gone")
+    expect(diagnostics.events).toEqual([{ kind: "deleted", sessionID: "ses_gone" }])
+  })
+
+  it("[UC-R5N] records the not-home abort when the route leaves home during verify", async () => {
+    let release: (result: VerifyResult) => void = () => undefined
+    const gate = new Promise<VerifyResult>((resolve) => {
+      release = resolve
+    })
+    const diagnostics = new FakeDiagnostics()
+    const { useCase } = setup([gate], diagnostics)
+    useCase.observeRoute({ type: "session", sessionID: "ses_a" })
+    useCase.observeConnected(Date.now())
+    useCase.observeRoute({ type: "home" })
+    await flush()
+    useCase.observeRoute({ type: "session", sessionID: "ses_a" })
+    release("exists")
+    await flush()
+    expect(diagnostics.aborts()).toEqual(["not-home"])
+  })
+
+  it("[UC-R7N] records the superseded abort when a newer verify takes over", async () => {
+    let release: (result: VerifyResult) => void = () => undefined
+    const gate = new Promise<VerifyResult>((resolve) => {
+      release = resolve
+    })
+    const diagnostics = new FakeDiagnostics()
+    const { useCase } = setup([gate], diagnostics)
+    useCase.observeRoute({ type: "session", sessionID: "ses_a" })
+    useCase.observeConnected(Date.now())
+    useCase.observeRoute({ type: "home" })
+    await flush()
+    useCase.observeRoute({ type: "session", sessionID: "ses_a" })
+    useCase.observeRoute({ type: "home" })
+    await flush()
+    release("exists")
+    await flush()
+    expect(diagnostics.aborts()).toContain("superseded")
+  })
+
+  it("[UC-R8] records the released abort when dispose ends the loop", async () => {
+    let release: (result: VerifyResult) => void = () => undefined
+    const gate = new Promise<VerifyResult>((resolve) => {
+      release = resolve
+    })
+    const diagnostics = new FakeDiagnostics()
+    const { useCase } = setup([gate], diagnostics)
+    useCase.observeRoute({ type: "session", sessionID: "ses_a" })
+    useCase.observeConnected(Date.now())
+    useCase.observeRoute({ type: "home" })
+    await flush()
+    useCase.dispose()
+    release("exists")
+    await flush()
+    expect(diagnostics.aborts()).toEqual(["released"])
+  })
+
+  it("[UC-R4N] records the give-up before the info notice", async () => {
+    const diagnostics = new FakeDiagnostics()
+    const { navigator, useCase } = setup(["failed", "failed", "failed", "failed", "failed"], diagnostics)
+    await restoreOnce(useCase, "ses_a")
+    for (let round = 0; round < 4; round++) await flush()
+    expect(diagnostics.kinds().filter((kind) => kind === "verify")).toHaveLength(5)
+    expect(diagnostics.kinds().at(-1)).toBe("give-up")
+    expect(navigator.notices).toHaveLength(1)
+  })
+
+  it("[UC-R1] keeps restoring when the diagnostics port throws", async () => {
+    const diagnostics: RestoreDiagnosticsPort = {
+      record: () => {
+        throw new Error("diagnostics are broken")
+      },
+    }
+    const { navigator, useCase } = setup(undefined, diagnostics)
+    await restoreOnce(useCase, "ses_a")
+    expect(navigator.opens).toEqual(["ses_a"])
   })
 
   it("[UC-R7N] ignores a session-to-session route change", async () => {

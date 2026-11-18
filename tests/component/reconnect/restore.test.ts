@@ -102,7 +102,10 @@ describe("restore after reconnect", () => {
     const started = Date.now()
     while (calls < 5 && Date.now() - started < 2000) await Bun.sleep(5)
     await Bun.sleep(50)
-    expect(calls).toBe(5)
+    // Five verify attempts plus the one read the diagnostics join issues on
+    // `server.connected`: this fake host has no in-flight load to deduplicate
+    // it against (the real `data.session.sync` does, by key).
+    expect(calls).toBe(6)
     expect(world.context.navigations).toEqual([])
     expect(world.context.toasts).toHaveLength(1)
     expect(world.context.toasts[0]!.variant).toBe("info")

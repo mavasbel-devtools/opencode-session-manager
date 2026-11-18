@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test"
 import { ReconnectRestoreV2Adapter } from "@session-manager/infrastructure/adapters/inbound/tui/ReconnectRestoreV2Adapter"
 import type { RestoreAfterReconnectPort } from "@session-manager/domain/ports/inbound/RestoreAfterReconnectPort"
 import type { RouteSample } from "@session-manager/domain/model/ReconnectRestore"
+import type { RestoreDiagnosticsPort } from "@session-manager/domain/ports/outbound/RestoreDiagnosticsPort"
 import { fakeTuiContext } from "@test/support/fakes/hosts"
 
 /** Inbound stand-in: records every observation the adapter forwards. */
@@ -26,6 +27,30 @@ class FakeRestorePort implements RestoreAfterReconnectPort {
   dispose(): void {
     this.disposals.count++
   }
+}
+
+/** Outbound stand-in: keeps every diagnostic event in the order the adapter recorded it. */
+class FakeDiagnostics implements RestoreDiagnosticsPort {
+  readonly events: Array<Readonly<Record<string, unknown>>> = []
+
+  record(event: Readonly<Record<string, unknown>>): void {
+    this.events.push(event)
+  }
+
+  kinds(): string[] {
+    return this.events.map((event) => String(event.kind))
+  }
+
+  results(): Array<Readonly<Record<string, unknown>>> {
+    return this.events.filter((event) => event.kind === "resync-result")
+  }
+}
+
+/** The tagged rejection the TUI's session store gives for a deleted session. */
+function notFoundError(sessionID: string): Error {
+  const error = new Error(`Session not found: ${sessionID}`)
+  error.name = "SessionNotFoundError"
+  return error
 }
 
 const wait = (milliseconds: number) => Bun.sleep(milliseconds)
@@ -102,5 +127,74 @@ describe("ReconnectRestoreV2Adapter", () => {
     expect(port.connectedAt).toEqual([])
     expect(port.deleted).toEqual([])
     expect(port.routes).toHaveLength(seen)
+  })
+
+  it("[UC-R1] records the start of the guard on register", () => {
+    const context = fakeTuiContext()
+    const diagnostics = new FakeDiagnostics()
+    cleanup = new ReconnectRestoreV2Adapter(new FakeRestorePort(), { pollMilliseconds: 5 }, diagnostics).register(context)
+    expect(diagnostics.kinds()).toEqual(["start"])
+  })
+
+  it("[UC-R1] joins the route's own re-sync and records both its start and its result", async () => {
+    const context = fakeTuiContext()
+    context.route = { type: "session", sessionID: "ses_a" }
+    const calls: Array<{ sessionID: string; options?: unknown }> = []
+    context.data.session.sync = async (sessionID, options) => void calls.push({ sessionID, options })
+    const port = new FakeRestorePort()
+    const diagnostics = new FakeDiagnostics()
+    cleanup = new ReconnectRestoreV2Adapter(port, { pollMilliseconds: 5 }, diagnostics).register(context)
+    context.emit("server.connected")
+    await wait(20)
+    expect(calls).toEqual([{ sessionID: "ses_a", options: { children: true } }])
+    expect(diagnostics.kinds()).toEqual(["start", "resync-join", "resync-result"])
+    expect(diagnostics.events[1]).toMatchObject({ route: { type: "session", sessionID: "ses_a" } })
+    expect(diagnostics.results()).toEqual([{ kind: "resync-result", sessionID: "ses_a", ok: true }])
+    expect(port.connectedAt).toHaveLength(1)
+  })
+
+  it("[UC-R3N] records the real error name when the joined re-sync rejects", async () => {
+    const context = fakeTuiContext()
+    context.route = { type: "session", sessionID: "ses_gone" }
+    context.data.session.sync = async () => {
+      throw notFoundError("ses_gone")
+    }
+    const diagnostics = new FakeDiagnostics()
+    cleanup = new ReconnectRestoreV2Adapter(new FakeRestorePort(), { pollMilliseconds: 5 }, diagnostics).register(context)
+    context.emit("server.connected")
+    await wait(20)
+    expect(diagnostics.results()).toEqual([
+      {
+        kind: "resync-result",
+        sessionID: "ses_gone",
+        ok: false,
+        error: { name: "SessionNotFoundError", message: "Session not found: ses_gone", causes: [] },
+      },
+    ])
+  })
+
+  it("[UC-R7N] records the join but no result when the route is not a session", async () => {
+    const context = fakeTuiContext()
+    context.route = { type: "unknown" }
+    const port = new FakeRestorePort()
+    const diagnostics = new FakeDiagnostics()
+    cleanup = new ReconnectRestoreV2Adapter(port, { pollMilliseconds: 5 }, diagnostics).register(context)
+    context.emit("server.connected")
+    await wait(20)
+    expect(diagnostics.kinds()).toEqual(["start", "resync-join"])
+    expect(diagnostics.events[1]).toEqual({ kind: "resync-join", route: { type: "unknown" } })
+    expect(port.connectedAt).toHaveLength(1)
+  })
+
+  it("[UC-R1] observes the reconnect without waiting for the joined re-sync", () => {
+    const context = fakeTuiContext()
+    context.route = { type: "session", sessionID: "ses_a" }
+    context.data.session.sync = () => new Promise<void>(() => undefined)
+    const port = new FakeRestorePort()
+    const diagnostics = new FakeDiagnostics()
+    cleanup = new ReconnectRestoreV2Adapter(port, { pollMilliseconds: 5 }, diagnostics).register(context)
+    context.emit("server.connected")
+    expect(port.connectedAt).toHaveLength(1)
+    expect(diagnostics.kinds()).toEqual(["start", "resync-join"])
   })
 })
