@@ -8,3 +8,5 @@ worktrees/
 # The patch fixtures are reviewed bytes, not build output: keep their dist/ tracked.
 !tests/support/patches/fixtures/*/dist/
 !tests/support/patches/fixtures/*/dist/**
+# StrykerJS sandbox (deleted after each run)
+.stryker-tmp/
