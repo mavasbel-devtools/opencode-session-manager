@@ -10,6 +10,7 @@ import { patchesPlatformAdapters } from "@session-manager/main/cli/platform"
 import { createPatchCommands, type Seams } from "@session-manager/main/patches-container"
 import { resolvePatchPaths } from "@session-manager/main/cli/patches-paths"
 import { executeThresholdMin } from "@session-manager/domain/patch-definitions/execute-threshold-min"
+import { foldProvenanceHeal } from "@session-manager/domain/patch-definitions/fold-provenance-heal"
 import { PATCHES } from "@session-manager/domain/patch-definitions/index"
 import { noSessionModelFallback } from "@session-manager/domain/patch-definitions/no-session-model-fallback"
 import { FakeOutput } from "@test/support/maintenance/fakes/output"
@@ -31,7 +32,7 @@ const CRAFTED: Array<[string, string, (root: string) => void, string]> = [
   ["0.49.97", "the fallback site gone from one bundle", edit("dist/index-4bgk5ztz.js", (t) => t.replace(FALLBACK, "...[]")), 'no-session-model-fallback: expected site "session-model spread" in 2 files, found it in 1 (dist/v2/server-fqj6ddpr.js)'],
   ["0.49.96", "both fallback shapes in one bundle", edit("dist/index-4bgk5ztz.js", (t) => `${t}\n// ...args.fallbackModelId ? [{ model: args.fallbackModelId }] : []\n`), 'no-session-model-fallback: dist/index-4bgk5ztz.js contains 2 different shapes of site "session-model spread"'],
   ["0.49.95", "a threshold already patched", edit("dist/v2/server-24g8r2d0.js", (t) => `${t}\n// min(1).max(90\n`), 'execute-threshold-min: dist/v2/server-24g8r2d0.js already contains the replacement "min(1).max(90"'],
-  ["0.49.94", "the fallback function renamed", edit("dist/index-4bgk5ztz.js", (t) => t.replace("async function runFallbackHistorianPass(args) {", "async function runHistorianFallbacks(args) {")), "no-session-model-fallback: dist/index-4bgk5ztz.js: the hit at offset"],
+  ["0.49.94", "the fallback anchor renamed", edit("dist/index-4bgk5ztz.js", (t) => t.replace("const primary = toModelEntry(args.model);", "const configured = toModelEntry(args.model);")), "no-session-model-fallback: dist/index-4bgk5ztz.js: the hit at offset"],
   ["0.49.93", "the refusal toast gone from the live bundle", edit("dist/context-fk8e3h9p.js", (t) => t.replace(TOAST_SITE, "if (managedError instanceof UnresolvedHistoryBoundaryError || false ||")), 'refusal-recovery: expected site "refusal toast" in 2 files, found it in 1 (dist/v2/context-znqfkap4.js)'],
 ]
 // The patches reviewed against the 0.49.35 tarball this suite serves; the fold patches are only reviewed for 0.49.15 and 0.49.50.
@@ -243,6 +244,25 @@ describe("follow stops, and OpenCode keeps what it loaded", () => {
       expect(installs()).toEqual([])
     })
   }
+
+  it("[UC-MCL-3N] on 0.49.121 when fold-provenance-heal knows only its 0.49.63 shape: the guard is still there, so locate refuses", async () => {
+    registry.stop()
+    registry = new LocalRegistry([tarball(box.home, "0.49.121")])
+    env = { ...env, OPENCODE_SESSION_MANAGER_PATCHES_REGISTRY: registry.url }
+    const site = foldProvenanceHeal.matcher.sites[0]!
+    const reshaped: PatchDefinition = {
+      ...foldProvenanceHeal,
+      releases: foldProvenanceHeal.releases.filter((release) => release.version !== "0.49.121"),
+      matcher: { ...foldProvenanceHeal.matcher, sites: [{ ...site, shapes: [site.shapes[0]!] }] },
+    }
+    const before = readFileSync(configFile(), "utf8")
+    const report = await (await commands(PATCHES.map((patch) => (patch.id === reshaped.id ? reshaped : patch)))).follow.follow("0.49.121")
+    expect([report.outcome, steps(report).at(-1), readFileSync(configFile(), "utf8")]).toEqual(["stopped", "locate:failed", before])
+    expect(failure(report)).toBe(
+      'fold-provenance-heal: dist/context-rcbybshq.js still holds "foldDigest(source) || proof.admissionID !== cut.id" after the replacements: upstream reshaped this code',
+    )
+    expect(installs()).toEqual([])
+  })
 
   it("notifying the same stop once, and printing the failed step", async () => {
     await stopped("--version", "0.49.98")

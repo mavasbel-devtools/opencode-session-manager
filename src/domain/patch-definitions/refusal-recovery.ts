@@ -54,6 +54,12 @@ import type { PatchDefinition } from "@session-manager/domain/model/patches/Patc
  * 0.49.63 (sha512-A4ezV8dr…Lu9A==): `dist/context-aaht09yh.js`, `dist/index-bqd5dmm4.js` and
  * `dist/v2/context-hk9x7ngz.js`; the five texts, counts and anchors as in 0.49.56, the thrown refusal
  * 527 characters after its anchor. Evidence: docs/reference/2026-11-19-19-04-magic-context-0.49.63-patches.md.
+ *
+ * 0.49.121 (sha512-sHKqcZw4…7v8ww==): `dist/context-rcbybshq.js`, `dist/index-btfs81js.js` and
+ * `dist/v2/context-31p4kspt.js`. Host-checkpoint code inserted between anchor and hit moves the thrown refusal
+ * 935 characters after its anchor in both files, so that site's window is 1200 (1.25 × the largest
+ * distance, rounded up to a hundred). The five texts, their counts and the other anchors are as in
+ * 0.49.63. Evidence: docs/reference/2026-12-06-20-54-magic-context-0.49.121-patches.md.
  */
 const MARK = "/* mc-patches: refusal-recovery */"
 
@@ -119,6 +125,7 @@ export const refusalRecovery: PatchDefinition = {
   // 295 characters after the pass-permission callback and uses its own shape; from 0.49.46 two
   // host-checkpoint lines in the same catch push that distance to 526, so its window is 600. Every
   // other distance is unchanged through 0.49.56; from 0.49.53 the anchor has no trailing semicolon.
+  // In 0.49.121 the thrown refusal sits 935 characters after its anchor, so its window is 1200.
   matcher: {
     directory: "dist",
     extension: ".js",
@@ -131,7 +138,7 @@ export const refusalRecovery: PatchDefinition = {
         files: 2,
         shapes: [THROWN, THROWN_0_49_37],
         anchor: "deps.onPassPermission?.(sessionId, postTransformResult.prefixMutationPermitted)",
-        window: 600,
+        window: 1200,
       },
       { name: "aborted refusal", files: 2, shapes: [ABORTED], anchor: "clearEmergencyDropSample(db, sessionId);", window: 300 },
     ],
@@ -307,6 +314,29 @@ export const refusalRecovery: PatchDefinition = {
           path: "dist/v2/context-hk9x7ngz.js",
           before: "2855791409dfb52216abcb66c3d52f337a45037e4708a02588122decdbffc1f4",
           after: "3e22172353e017f71c9324f6378f66168fd935a092d28a05d4621288cf21e000",
+          replacements: [WAIT, STATUS, TOAST, THROWN_0_49_37, ABORTED],
+        },
+      ],
+    },
+    {
+      version: "0.49.121",
+      files: [
+        {
+          path: "dist/context-rcbybshq.js",
+          before: "6a4b7ca86f7f7f598ee52748982944d736e844b56c8479b652f09745c950a381",
+          after: "4fad760a9c2e6b57873ca0603cd7f763951a78cfec93deb5a9127dca87fb1042",
+          replacements: [TOAST],
+        },
+        {
+          path: "dist/index-btfs81js.js",
+          before: "bfaf56f14efea04635bec1ec19907a567d69ed7af9a8d794d9398409a4c44a23",
+          after: "31ec3bf387548c23df72f366978a44195222a1d67cae7f876a457c9607f6a77a",
+          replacements: TRANSFORM_0_49_37,
+        },
+        {
+          path: "dist/v2/context-31p4kspt.js",
+          before: "a02a130d4e65d0f80066abd1ad802ed9efdccac37e97ea0e82eca8ae108fdba5",
+          after: "df434c4c6f5de66fd2be314b8326ef7edafba0be7f109aa7f33669cd21fcdd3d",
           replacements: [WAIT, STATUS, TOAST, THROWN_0_49_37, ABORTED],
         },
       ],

@@ -30,6 +30,19 @@ import type { PatchDefinition } from "@session-manager/domain/model/patches/Patc
  * 0.49.63 (sha512-A4ezV8dr…Lu9A==): `dist/index-6athgjba.js` and `dist/v2/server-rthnpmbp.js`,
  * byte-identical to 0.49.56's; texts, counts and anchors unchanged. Evidence:
  * docs/reference/2026-11-19-19-04-magic-context-0.49.63-patches.md.
+ *
+ * 0.49.121 (sha512-sHKqcZw4…7v8ww==): upstream already builds the identity without `st_dev`, in
+ * `dist/index-zmh6ja8z.js` and `dist/v2/server-9cgqrz0h.js`:
+ *
+ *     function fileIdentity(path) {
+ *       const stat = statSync(path);
+ *       return `${stat.ino}:${stat.birthtimeMs}`;
+ *     }
+ *
+ * and `${stat.dev}` occurs nowhere in `dist`. So there is nothing to change: the release lists no file,
+ * and the residue refuses a later release that hashes `st_dev` again. Which upstream release first
+ * carried the fix is not known (not inspected). Evidence:
+ * docs/reference/2026-12-06-20-54-magic-context-0.49.121-patches.md.
  */
 
 const ACQUIRED = "const acquiredIdentity = identity || `${stat.dev}:${stat.ino}:${stat.birthtimeMs}`;"
@@ -48,6 +61,8 @@ export const foldIdentityStable: PatchDefinition = {
     extension: ".js",
     // The identity code arrived after 0.49.43: releases without it have nothing to change.
     optional: true,
+    // A release still hashing the mount must hold one of the shapes; anything else is reshaped code.
+    residue: ["${stat.dev}:${stat.ino}:${stat.birthtimeMs}"],
     sites: [
       {
         name: "acquired identity",
@@ -163,5 +178,6 @@ export const foldIdentityStable: PatchDefinition = {
         },
       ],
     },
+    { version: "0.49.121", files: [] },
   ],
 }

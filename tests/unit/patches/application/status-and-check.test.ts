@@ -28,6 +28,15 @@ describe("StatusUseCase", () => {
     const [status] = (await w.status.status()).patches
     expect([status!.state, status!.checked, status!.files]).toEqual(["applied", "auto", [{ path: "dist/b.js", state: "patched", sha: sha(PATCHED_B) }]])
   })
+
+  it("[UC-MCL-8] reports a reviewed release with no file to change as applied and reviewed, and apply writes nothing", async () => {
+    const w = world()
+    w.installations.copies = [copy("0.9.0", "1.0.0")]
+    const [status] = (await w.status.status()).patches
+    expect([status!.state, status!.checked, status!.files]).toEqual(["applied", "reviewed", []])
+    const [result] = (await w.apply.apply({})).results
+    expect([result!.outcome, result!.files, w.files.replaces, [...w.backups.stored.keys()]]).toEqual(["already-applied", [], [], []])
+  })
 })
 
 describe("CheckUseCase", () => {

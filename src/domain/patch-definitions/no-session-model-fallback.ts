@@ -43,6 +43,14 @@ import type { PatchDefinition } from "@session-manager/domain/model/patches/Patc
  * 0.49.63 (sha512-A4ezV8dr…Lu9A==): rebuilt under `dist/index-4yjn3er4.js` and
  * `dist/v2/server-8hcxmt1w.js`; the 0.49.19 text occurs once in each, with the anchor and distance
  * unchanged. Evidence: docs/reference/2026-11-19-19-04-magic-context-0.49.63-patches.md.
+ *
+ * 0.49.121 (sha512-sHKqcZw4…7v8ww==): the chain moved out of `runFallbackHistorianPass` into a new
+ * `function historianFallbackChain(args) {`, which `runFallbackHistorianPass` calls when no dispatch plan
+ * gives a chain; the 0.49.19 text occurs once in it, in each of `dist/index-hyzghyqn.js` and
+ * `dist/v2/server-kkrffc1t.js`, and it is still the only place the session model enters the chain. The
+ * anchor is therefore `const primary = toModelEntry(args.model);`, which precedes the spread by 113
+ * characters in this release and in every reviewed one. Evidence:
+ * docs/reference/2026-12-06-20-54-magic-context-0.49.121-patches.md.
  */
 const FIND = "...args.fallbackModelId ? [{ model: args.fallbackModelId }] : []"
 const FIND_0_49_19 = "...!primary && args.fallbackModelId ? [{ model: args.fallbackModelId }] : []"
@@ -53,8 +61,9 @@ export const noSessionModelFallback: PatchDefinition = {
   title: "the historian never retries on the parent session's model",
   reason: "Only configured models may run the historian; the built-in session-model last resort used paid models.",
   evidence: "docs/reference/2026-10-22-01-14-magic-context-0.49.15-no-session-model-fallback.md",
-  // In 0.49.15, 0.49.19 and 0.49.35 the spread sits 207 characters after the start of
-  // `runFallbackHistorianPass`, once in each of the two bundles.
+  // In every reviewed release (0.49.15 … 0.49.63) and in 0.49.121 the spread sits 113 characters after
+  // `const primary = toModelEntry(args.model);`, once in each of the two bundles. From 0.49.121
+  // `runFallbackHistorianPass` no longer contains the spread: it moved into `historianFallbackChain`.
   matcher: {
     directory: "dist",
     extension: ".js",
@@ -66,7 +75,7 @@ export const noSessionModelFallback: PatchDefinition = {
           { find: FIND, replace: REPLACE, count: 1 },
           { find: FIND_0_49_19, replace: REPLACE, count: 1 },
         ],
-        anchor: "async function runFallbackHistorianPass(args) {",
+        anchor: "const primary = toModelEntry(args.model);",
         window: 300,
       },
     ],
@@ -238,6 +247,23 @@ export const noSessionModelFallback: PatchDefinition = {
           path: "dist/v2/server-8hcxmt1w.js",
           before: "b2023098cfc377a2345c1f69c84123e26a4394157bac1d481db0107502ccfd5f",
           after: "0afc4d3b878170877ac40dffbac37fe15ccb5689cfaeb76658e8432d8d939d4a",
+          replacements: [{ find: FIND_0_49_19, replace: REPLACE, count: 1 }],
+        },
+      ],
+    },
+    {
+      version: "0.49.121",
+      files: [
+        {
+          path: "dist/index-hyzghyqn.js",
+          before: "68dac61e8b845881613526b73e8d8340d344de9ffcbe8269b9f17cdb5be07def",
+          after: "ef306491bdc692f36f767d1f3183e33a8d64121edf0816121c5bce4d0dd33141",
+          replacements: [{ find: FIND_0_49_19, replace: REPLACE, count: 1 }],
+        },
+        {
+          path: "dist/v2/server-kkrffc1t.js",
+          before: "2aa9e68d9f989bcddbaaefff810bc32a81431a1e42ab46a00596d6a800cf1877",
+          after: "b7fcab03bb2d7762d147d2cc97620f984929efcdfd38a3c92f075d9d4d63103d",
           replacements: [{ find: FIND_0_49_19, replace: REPLACE, count: 1 }],
         },
       ],

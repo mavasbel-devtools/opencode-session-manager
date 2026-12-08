@@ -174,8 +174,9 @@ in `src/domain/model/SessionSync.ts` and `src/domain/model/MagicContextSync.ts`.
    applies a patch to, or removes, a copy OpenCode has already loaded. `notify`
    only reports.
 7. The tool never restarts OpenCode. The only configuration it edits is the Magic
-   Context entry of `opencode.jsonc` and of `tui.jsonc` when that file exists
-   (`follow` and `follow --rollback`): each whole file is backed up first, only that
+   Context entry of `opencode.jsonc` and of `tui.jsonc` when that file exists and holds one
+   Magic Context entry (`follow` and `follow --rollback`; a `tui.jsonc` with none is left byte for
+   byte, one with several is refused): each whole file is backed up first, only that
    string literal changes, both are read back, and a failure stops it and restores both.
 
 The patches group's folders are `opencode-session-manager/patches` under the
@@ -217,7 +218,10 @@ matcher reading the file as the previous patch left it, and the later release's 
 therefore the earlier release's `after`. A patch that changes several places in the same files lists
 them as several sites. A patch whose site upstream introduced or dropped in some release marks its
 matcher `optional: true`: no file holding any of its sites means nothing to change on that version,
-while a partial match still stops `follow`. Matchers prove on every platform's adapters; the watch
+while a partial match still stops `follow`. Such a matcher must also list its `residue`: text the
+patched code must not contain any more. `locate` checks each matcher's own residue strings against
+the files after that matcher's own replacements and refuses when one survives, so code upstream
+reshaped is refused instead of passing as nothing to change. Matchers prove on every platform's adapters; the watch
 (`scripts/watch.mjs`) runs `follow` on Linux and macOS and refuses on Windows.
 
 ### Declared fault-injection seams (e2e only)
@@ -449,7 +453,7 @@ definitions).
 | `StoreLock.ts` | maintenance, sessions | a store's lock: its owner (pid, command, start), a stale lock removed, `lockFileOf` |
 | `patches/Patch.ts` | patches | `PatchDefinition` (with its `matcher`), `PatchRelease`, `PatchedFile`, `Replacement`, `CheckedBy` (`reviewed` / `auto`), `DerivedRelease` |
 | `patches/Installation.ts` | patches | an installed copy (`spec`, `root`, `version`) and whether it is loaded |
-| `patches/Matcher.ts` | patches | `PatchMatcher`, `MatcherSite`, `MatcherShape`: how `follow` finds a patch's sites by content |
+| `patches/Matcher.ts` | patches | `PatchMatcher`, `MatcherSite`, `MatcherShape`: how `follow` finds a patch's sites by content; `residue`, required on an `optional` matcher: text no file may still hold after the replacements |
 | `patches/Reports.ts` | patches | what every command returns, including `FollowReport` and its steps |
 | `patches/Status.ts` | patches | file and patch states, and who checked the release compared with |
 | `patches/StepLog.ts` | patches | `stepLog(clock)`: the timed steps of a `follow` run (a factory, since use cases never `new` a class) |
@@ -591,7 +595,7 @@ alive), `FollowLockPort.ts` (one `follow` run at a time) (patches).
 | `patches/follow/ReleaseStager.ts` | patches | stage, locate, patch |
 | `patches/follow/ReleaseProver.ts` | patches | prove: the isolated server loads the patched copy without rejection |
 | `patches/follow/PluginEntryEditor.ts` | patches | one file's Magic Context entry: backed up, replaced, read back |
-| `patches/follow/ConfigEntrySet.ts` | patches | both files' entries: `opencode.jsonc`, then `tui.jsonc` when it exists; restore both on failure |
+| `patches/follow/ConfigEntrySet.ts` | patches | both files' entries: `opencode.jsonc`, then `tui.jsonc` when that file exists and holds one Magic Context entry; restore both on failure |
 | `patches/follow/EntrySwitcher.ts` | patches | publish, confirm, revert |
 | `patches/follow/AdoptionRecorder.ts` | patches | record: derived releases, evidence, audit, the previous entry, notification |
 
@@ -772,6 +776,15 @@ half of it), `cli/patches-paths.ts` (every location the patches group uses).
 Coverage tools only see code executed in the test process, so "e2e" is the
 in-process real-host tier and "live" is the real external process.
 
+| Gate | What runs | Score |
+|---|---|---|
+| mutation | `bun run test:mutation`: StrykerJS 10.1.1 (`stryker.config.json`), `command` runner over `bun run test:unit`, `disableTypeChecks: false` (the default `// @ts-nocheck` would change the fixtures' sha256) | **100 % on the changed `src` files** |
+
+Why: line coverage shows a line ran, not that a test fails when it changes (the global agent rules
+require a 100 % mutation score on the unit tier). Rejected: Stryker's Jest or Vitest runners, which would add a second test runner
+beside `bun test`; the `command` runner reuses the tests as they are. A change runs it with
+`--mutate` over its changed files; the whole-scope run (all of `src`) is not yet gated.
+
 OS-specific tests live beside the code they cover: tests of a
 `src/infrastructure/adapters/outbound/platform/<platform>/` adapter live in
 `tests/unit/platform/<platform>/`, mirroring `src`. `tests/support/platform.ts`
@@ -826,7 +839,7 @@ it from `realpathSync(tmpdir())` (`/var` vs `/private/var` on macOS).
 | `patches/registry.ts` | patches | an npm tarball of a fixture, and a local npm registry |
 | `patches/sandbox.ts` | patches | a temporary home holding installed copies, a config pin, a log, a fake `/proc`, a recording `notify-send` |
 | `patches/world.ts` | patches | the application wired to the fakes |
-| `patches/fixtures/` | patches | the upstream Magic Context files every patch definition moves (16 versions; frozen bytes, checksummed by `definitions/patches.test.ts`, skipped by the docs lint's variable scan) |
+| `patches/fixtures/` | patches | the upstream Magic Context files every patch definition moves (18 versions; frozen bytes, checksummed by `definitions/patches.test.ts`, skipped by the docs lint's variable scan) |
 
 ### Coverage law
 
@@ -909,7 +922,8 @@ A change is done only when:
    measured tiers;
 4. `bun run build` succeeds and a staged install validates byte-identical to the build;
 5. `bun run lint:diagrams` passes and README / AGENTS / package.json / code agree;
-6. a secrets and personal-data scan of the staged diff is clean and the diff has been read.
+6. a secrets and personal-data scan of the staged diff is clean and the diff has been read;
+7. `bun run test:mutation` shows a mutation score of 100 % on the changed `src` files.
 
 ## 11. Git
 

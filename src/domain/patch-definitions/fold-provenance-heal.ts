@@ -27,6 +27,15 @@ import type { PatchDefinition } from "@session-manager/domain/model/patches/Patc
  * 0.49.63 (sha512-A4ezV8dr…Lu9A==): `dist/context-aaht09yh.js` and `dist/v2/context-hk9x7ngz.js`;
  * `refusal-recovery` changes both first, so `before` is that patch's `after`. Evidence:
  * docs/reference/2026-11-19-19-04-magic-context-0.49.63-patches.md.
+ *
+ * 0.49.121 (sha512-sHKqcZw4…7v8ww==): the guard first reads `const source = reader.hostIdentity();` and
+ * compares `foldDigest(source)`; `source` is used again further down (`retainReplay(…, cut.seq - 1, source)`),
+ * so the second shape keeps that line and only splits the comparison. It occurs once in each of
+ * `dist/context-rcbybshq.js` and `dist/v2/context-31p4kspt.js`; `refusal-recovery` changes both first, so
+ * `before` is that patch's `after`. The heal still applies: upstream's identity no longer holds `st_dev`,
+ * so every admission stored by an earlier release has a different `sourceDigest`, and upstream's own refresh
+ * does not repair it (it reports "admission refresh skipped: admission belongs to a different host database
+ * file" and returns). Evidence: docs/reference/2026-12-06-20-54-magic-context-0.49.121-patches.md.
  */
 
 const FIND = `      if (proof.sourceDigest !== foldDigest(reader.hostIdentity()) || proof.admissionID !== cut.id || proof.summaryDigest !== foldDigest(cut.data.summary ?? "")) {
@@ -35,6 +44,25 @@ const FIND = `      if (proof.sourceDigest !== foldDigest(reader.hostIdentity())
       }`
 
 const REPLACE = `      const hostDigest = foldDigest(reader.hostIdentity());
+      if (proof.admissionID !== cut.id || proof.summaryDigest !== foldDigest(cut.data.summary ?? "")) {
+        this.report(sessionID, "replay refused: invalid checkpoint floor or provenance");
+        return false;
+      }
+      if (proof.sourceDigest !== hostDigest) {
+        this.report(sessionID, "replay provenance refreshed after the store identity changed");
+        saved.proof = { ...proof, sourceDigest: hostDigest };
+        const refreshed = encodeAdmissionV3(saved);
+        await this.admissions.set(this.admissionKey(sessionID), { payload: refreshed, digest: foldDigest(refreshed) });
+      }`
+
+const FIND_SOURCE = `      const source = reader.hostIdentity();
+      if (proof.sourceDigest !== foldDigest(source) || proof.admissionID !== cut.id || proof.summaryDigest !== foldDigest(cut.data.summary ?? "")) {
+        this.report(sessionID, "replay refused: invalid checkpoint floor or provenance");
+        return false;
+      }`
+
+const REPLACE_SOURCE = `      const source = reader.hostIdentity();
+      const hostDigest = foldDigest(source);
       if (proof.admissionID !== cut.id || proof.summaryDigest !== foldDigest(cut.data.summary ?? "")) {
         this.report(sessionID, "replay refused: invalid checkpoint floor or provenance");
         return false;
@@ -57,11 +85,16 @@ export const foldProvenanceHeal: PatchDefinition = {
     extension: ".js",
     // The identity code arrived after 0.49.43: releases without it have nothing to change.
     optional: true,
+    // A guard that still compares the stored digest in the one refusal is reshaped code, not nothing to change.
+    residue: ["foldDigest(source) || proof.admissionID !== cut.id", "foldDigest(reader.hostIdentity()) || proof.admissionID !== cut.id"],
     sites: [
       {
         name: "admission guard",
         files: 2,
-        shapes: [{ find: FIND, replace: REPLACE, count: 1 }],
+        shapes: [
+          { find: FIND, replace: REPLACE, count: 1 },
+          { find: FIND_SOURCE, replace: REPLACE_SOURCE, count: 1 },
+        ],
         anchor: "const proof = saved.proof;",
         window: 300,
       },
@@ -133,6 +166,23 @@ export const foldProvenanceHeal: PatchDefinition = {
           before: "3e22172353e017f71c9324f6378f66168fd935a092d28a05d4621288cf21e000",
           after: "9633f0d13a4aa72e70e32904f3452cde533914933653eaad12b71c5969682839",
           replacements: [{ find: FIND, replace: REPLACE, count: 1 }],
+        },
+      ],
+    },
+    {
+      version: "0.49.121",
+      files: [
+        {
+          path: "dist/context-rcbybshq.js",
+          before: "4fad760a9c2e6b57873ca0603cd7f763951a78cfec93deb5a9127dca87fb1042",
+          after: "1f3d3713dbb977145a4c98c07b58810545fc459f68829d1511718b0632e3a905",
+          replacements: [{ find: FIND_SOURCE, replace: REPLACE_SOURCE, count: 1 }],
+        },
+        {
+          path: "dist/v2/context-31p4kspt.js",
+          before: "df434c4c6f5de66fd2be314b8326ef7edafba0be7f109aa7f33669cd21fcdd3d",
+          after: "19624fa94928d50bc405e00034ee834995acd22d19930079ac1a11cd4c69081e",
+          replacements: [{ find: FIND_SOURCE, replace: REPLACE_SOURCE, count: 1 }],
         },
       ],
     },
