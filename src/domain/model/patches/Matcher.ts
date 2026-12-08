@@ -28,10 +28,18 @@ export interface MatcherSite {
  * `optional` marks a patch whose site upstream introduced (or dropped) in some release: when no
  * file holds any of its sites, the patch has nothing to do on that version and does not stop
  * `follow`. A file that holds some sites but not all still stops it, as for any other patch.
+ * `residue` is required on an `optional` matcher, so code upstream reshaped is refused instead of
+ * passing as nothing to change.
  */
 export interface PatchMatcher {
   readonly directory: string
   readonly extension: string
   readonly sites: readonly MatcherSite[]
   readonly optional?: boolean
+  /**
+   * Text the patched code must not contain any more: after the replacements no file of the release
+   * may hold any of these strings. Required on an `optional` matcher, so code upstream reshaped is
+   * refused instead of passing as nothing to change.
+   */
+  readonly residue?: readonly string[]
 }

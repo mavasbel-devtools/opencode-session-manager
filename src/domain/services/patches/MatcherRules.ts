@@ -42,6 +42,19 @@ function matchSite(site: MatcherSite, file: SourceFile): MatcherShape | string |
   return shape
 }
 
+/** The accepted files, unless a file still holds one of the matcher's residues after the replacements. */
+function settled(matcher: PatchMatcher, files: readonly SourceFile[], matched: readonly MatchedFile[]): Located {
+  for (const file of files) {
+    const text = matched.find((entry) => entry.path === file.path)?.patched ?? file.text
+    for (const residue of matcher.residue ?? []) {
+      if (occurrences(text, residue) > 0) {
+        return { ok: false, reason: `${file.path} still holds ${JSON.stringify(residue)} after the replacements: upstream reshaped this code` }
+      }
+    }
+  }
+  return { ok: true, files: matched }
+}
+
 /** Finds a patch's sites in the files of an unreviewed release, or says exactly why it will not. */
 export function locate(matcher: PatchMatcher, files: readonly SourceFile[]): Located {
   const holders = matcher.sites.map(() => [] as string[])
@@ -59,12 +72,12 @@ export function locate(matcher: PatchMatcher, files: readonly SourceFile[]): Loc
     const patched = shapes.reduce((text, shape) => text.split(shape.find).join(shape.replace), file.text)
     matched.push({ path: file.path, text: file.text, shapes, patched })
   }
-  if (matcher.optional === true && matched.length === 0) return { ok: true, files: [] }
+  if (matcher.optional === true && matched.length === 0) return settled(matcher, files, matched)
   for (const [index, site] of matcher.sites.entries()) {
     const where = holders[index]!
     if (where.length !== site.files) {
       return { ok: false, reason: `expected site "${site.name}" in ${site.files} files, found it in ${where.length} (${where.join(", ") || "none"})` }
     }
   }
-  return { ok: true, files: matched }
+  return settled(matcher, files, matched)
 }

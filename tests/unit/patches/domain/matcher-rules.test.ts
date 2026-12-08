@@ -30,8 +30,8 @@ function held(version: string, directory: string, extension: string): Held {
 const sources = (texts: Held): SourceFile[] => [...texts].map(([path, text]) => ({ path, text }))
 
 describe("the matchers on every reviewed release", () => {
-  it("covers all seventeen fixtures", () => {
-    expect(VERSIONS.length).toBe(17)
+  it("covers all eighteen fixtures", () => {
+    expect(VERSIONS.length).toBe(18)
   })
 
   for (const patch of PATCHES) {
@@ -107,6 +107,15 @@ describe("locate on crafted releases", () => {
     ])
   })
 
+  it("accepts a hit exactly the window after its anchor and refuses one a character further", () => {
+    const edge: PatchMatcher = { directory: "dist", extension: ".js", sites: [{ name: "edge", files: 1, shapes: [{ find: "OLD", replace: "NEW", count: 1 }], anchor: "site", window: 10 }] }
+    const at = (gap: string) => {
+      const located = locate(edge, [file("a.js", `site${gap}OLD`)])
+      return located.ok ? located.files.map((f) => f.patched) : located.reason
+    }
+    expect([at("......"), at(".......")]).toEqual([["site......NEW"], 'dist/a.js: the hit at offset 11 has no "site" within 10 characters before it'])
+  })
+
   it("names no file when the site is nowhere", () => {
     expect(locate(matcher, [file("c.js", "nothing")])).toEqual({ ok: false, reason: 'expected site "old" in 2 files, found it in 0 (none)' })
   })
@@ -138,5 +147,57 @@ describe("locate on crafted releases", () => {
       const located = locate(sites, [file("x.js", "a: ONE TWO")])
       expect(located).toEqual({ ok: false, reason: 'dist/x.js: the hit at offset 7 has no "b:" within 5 characters before it' })
     })
+  })
+})
+
+describe("the residue a matcher leaves behind", () => {
+  const site = { name: "old", files: 2, shapes: [{ find: "OLD", replace: "NEW", count: 2 }, { find: "ALT", replace: "NEW", count: 1 }], anchor: "site", window: 10 }
+  const matcher: PatchMatcher = { directory: "dist", extension: ".js", sites: [site], residue: ["OLD", "KEEP"] }
+  const optional: PatchMatcher = { ...matcher, optional: true }
+  const file = (name: string, text: string): SourceFile => ({ path: `dist/${name}`, text })
+  const good = [file("a.js", "site OLD OLD"), file("b.js", "site ALT"), file("c.js", "nothing")]
+  const reshaped = (path: string, residue: string) => `${path} still holds ${JSON.stringify(residue)} after the replacements: upstream reshaped this code`
+
+  it("[UC-MCL-3N] refuses an optional patch whose shapes are gone but whose residue is still there", () => {
+    expect(locate(optional, [file("c.js", "nothing"), file("d.js", "reshaped KEEP code")])).toEqual({ ok: false, reason: reshaped("dist/d.js", "KEEP") })
+  })
+
+  it("[UC-MCL-3N] refuses a matched file whose patched text still holds the residue", () => {
+    expect(locate(matcher, [file("a.js", "site OLD OLD KEEP"), good[1]!])).toEqual({ ok: false, reason: reshaped("dist/a.js", "KEEP") })
+  })
+
+  it("[UC-MCL-3N] refuses a residue in a file no site matched, for a patch that is not optional", () => {
+    expect(locate(matcher, [...good, file("d.js", "KEEP")])).toEqual({ ok: false, reason: reshaped("dist/d.js", "KEEP") })
+  })
+
+  it("lets an optional patch with neither its shapes nor its residue change nothing", () => {
+    expect(locate(optional, [file("c.js", "nothing")])).toEqual({ ok: true, files: [] })
+    expect(locate({ directory: "dist", extension: ".js", sites: [site], optional: true }, [file("c.js", "nothing KEEP")])).toEqual({ ok: true, files: [] })
+  })
+
+  it("checks the file count of an optional patch that matched somewhere", () => {
+    expect(locate(optional, [good[0]!, file("c.js", "nothing")])).toEqual({ ok: false, reason: 'expected site "old" in 2 files, found it in 1 (dist/a.js)' })
+  })
+
+  it("refuses no file for its text when the matcher declares no residue", () => {
+    // Any text at all; the last one is the sentence StrykerJS puts into a mutated empty array literal.
+    const plain: PatchMatcher = { directory: "dist", extension: ".js", sites: [site] }
+    const others = ["nothing", "KEEP", "reshaped code", "Stryker was here"].map((text, index) => file(`x${index}.js`, text))
+    expect(locate(plain, [...good, ...others])).toMatchObject({ ok: true, files: [{ path: "dist/a.js" }, { path: "dist/b.js" }] })
+  })
+
+  it("accepts matched files once the replacements removed the residue their original text held", () => {
+    const located = locate(matcher, good)
+    expect(located.ok && located.files.map((f) => [f.path, f.patched])).toEqual([
+      ["dist/a.js", "site NEW NEW"],
+      ["dist/b.js", "site NEW"],
+    ])
+  })
+
+  it("every optional matcher declares a non-empty residue", () => {
+    const missing = PATCHES.filter((patch) => patch.matcher.optional === true)
+      .filter((patch) => (patch.matcher.residue ?? []).length === 0 || patch.matcher.residue!.some((text) => text.length === 0))
+      .map((patch) => patch.id)
+    expect(missing).toEqual([])
   })
 })
