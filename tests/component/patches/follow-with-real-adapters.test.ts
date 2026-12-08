@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { createHash } from "node:crypto"
 import { readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { AdoptionRecorder } from "@session-manager/application/patches/follow/AdoptionRecorder"
@@ -131,5 +132,20 @@ describe("follow over the real adapters", () => {
     expect(report.steps.find((step) => step.step === "record")!.detail).toContain("tui.jsonc is absent")
     expect(readFileSync(report.evidence!, "utf8")).toContain("tui.jsonc: absent; only opencode.jsonc changed.")
     expect(readFileSync(app.config, "utf8")).not.toBe(before)
+  }, 60_000)
+
+  it("[UC-MCL-5] publishes only opencode.jsonc when tui.jsonc has no Magic Context entry, leaving tui.jsonc byte-identical", async () => {
+    const app = compose()
+    const before = readFileSync(app.config, "utf8")
+    writeFileSync(app.tui, `{ "plugin": ["./herdr-tui-session.js"] }\n`)
+    const tuiBefore = createHash("sha256").update(readFileSync(app.tui)).digest("hex")
+    const root = path.join(box.data, "opencode-session-manager", "patches", "installs", "0.49.35", "node_modules", MAGIC_CONTEXT_PACKAGE)
+    const report = await app.follow.follow(null)
+    expect([report.outcome, magicContextEntry(readFileSync(app.config, "utf8"))]).toEqual(["adopted", root])
+    expect(report.steps.find((step) => step.step === "publish")!.detail).not.toContain("tui.jsonc")
+    expect(createHash("sha256").update(readFileSync(app.tui)).digest("hex")).toBe(tuiBefore)
+    const back = await app.rollback.rollback()
+    expect([back.outcome, readFileSync(app.config, "utf8")]).toEqual(["rolled-back", before])
+    expect(createHash("sha256").update(readFileSync(app.tui)).digest("hex")).toBe(tuiBefore)
   }, 60_000)
 })

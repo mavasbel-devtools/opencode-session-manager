@@ -29,7 +29,8 @@ export type ConfigEntryChange =
 
 /**
  * The two files OpenCode's plugin list lives in: opencode.jsonc (the primary, always written) and
- * tui.jsonc (written only when it exists). Both are validated before either changes; a failure on
+ * tui.jsonc (written only when it exists and holds one Magic Context entry; with none it is left
+ * byte for byte, with several it is refused). Both are validated before either changes; a failure on
  * the second restores both byte for byte, and a rollback restores the second before the first.
  */
 export class ConfigEntrySet {
@@ -64,10 +65,10 @@ export class ConfigEntrySet {
   async set(value: string): Promise<ConfigEntryChange> {
     const primary = await this.ready(this.primary)
     if (!primary.ok) return primary
-    const secondary = await this.files.read(this.secondary.location())
-    if (secondary !== null && magicContextEntries(text(secondary)).length !== 1) {
-      return { ok: false, reason: `${this.secondary.location()} does not have exactly one Magic Context entry` }
-    }
+    const found = await this.files.read(this.secondary.location())
+    const count = found === null ? 0 : magicContextEntries(text(found)).length
+    if (count > 1) return { ok: false, reason: `${this.secondary.location()} does not have exactly one Magic Context entry` }
+    const secondary = count === 1 ? found : null
     const first = await this.primary.set(value)
     if (!first.ok) return first
     if (secondary === null) return { ok: true, previous: { opencode: first.previous, tui: null }, primary: first, secondary: null }
@@ -112,15 +113,19 @@ export class ConfigEntrySet {
     let second: (EntryChange & { ok: true }) | null = null
     let secondaryBefore: Uint8Array | null = null
     if (previous.tui !== null) {
-      secondaryBefore = await this.files.read(this.secondary.location())
-      if (secondaryBefore === null) return { ok: false, reason: `${this.secondary.location()} does not exist` }
-      const changed = await this.secondary.set(previous.tui)
-      if (!changed.ok) return changed
-      second = changed
+      const found = await this.files.read(this.secondary.location())
+      if (found === null) return { ok: false, reason: `${this.secondary.location()} does not exist` }
+      // A tui.jsonc without a Magic Context entry is not published there, so it is left as it is.
+      if (magicContextEntries(text(found)).length > 0) {
+        const changed = await this.secondary.set(previous.tui)
+        if (!changed.ok) return changed
+        second = changed
+        secondaryBefore = found
+      }
     }
     const first = await this.primary.set(previous.opencode)
     if (!first.ok) {
-      if (second !== null && secondaryBefore !== null) {
+      if (secondaryBefore !== null) {
         try {
           await this.files.replace(this.secondary.location(), secondaryBefore)
         } catch {
