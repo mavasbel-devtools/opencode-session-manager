@@ -177,7 +177,7 @@ in `src/domain/model/SessionSync.ts` and `src/domain/model/MagicContextSync.ts`.
    Context entry of `opencode.jsonc` and of `tui.jsonc` when that file exists and holds one
    Magic Context entry (`follow` and `follow --rollback`; a `tui.jsonc` with none is left byte for
    byte, one with several is refused): each whole file is backed up first, only that
-   string literal changes, both are read back, and a failure stops it and restores both.
+   string literal changes, both are read back, and a failure stops it and restores both. An entry may begin with `{env:NAME}`: it is read as OpenCode reads it (NAME's value, nothing when unset), and a new folder under NAME's value is written back with the same prefix.
 
 The patches group's folders are `opencode-session-manager/patches` under the
 XDG data and state homes (not `opencode-magic-context-patches`), its variables
@@ -485,7 +485,7 @@ definitions).
 | `Versions.ts` | sessions | `compareVersions` (semver 2.0.0 §11 order: numeric core parts, a pre-release below its release, numeric identifiers below alphanumeric, a longer set above its prefix, build metadata ignored; a missing or non-numeric core part counts as 0) |
 | `Fork.ts` (model) | sessions | OpenCode 2.0.26's fork rules: `forkTitle`, `isSettled` (what a fork copies), `opencodeId` (OpenCode's id format), slug words, the `fork` report |
 | `Rebuild.ts` (model) | sessions | `/ctx-wrapup` / `/ctx-recomp` through the server: snapshots, `phaseOf`, statuses, report text, poll/grace/timeout defaults |
-| `Jsonc.ts` | sessions | `stripComments`; `pinnedMagicContext` (what `opencode.jsonc` pins: an npm entry's version, `latest` for a bare package, a folder entry's path); `MAGIC_CONTEXT_PACKAGE`; `StringLiteral`/`stringLiterals` (string literals outside comments, with positions); `isMagicContextEntry`/`magicContextEntries`/`magicContextEntry`; `replaceMagicContextEntry` (byte-exact, exactly one entry); `numericSetting` |
+| `Jsonc.ts` | sessions | `stripComments`; `pinnedMagicContext` (what `opencode.jsonc` pins: an npm entry's version, `latest` for a bare package, a folder entry's path); `MAGIC_CONTEXT_PACKAGE`; `StringLiteral`/`stringLiterals` (string literals outside comments, with positions); `isMagicContextEntry`/`magicContextEntries`/`magicContextEntry`; `replaceMagicContextEntry` (byte-exact, exactly one entry); `numericSetting`; `EntryEnvironment`, `expandEnv` (`{env:NAME}` as OpenCode reads it) |
 | `GitRemote.ts` | sessions | a remote URL in the form OpenCode hashes into a project id |
 
 **`src/domain/patch-definitions`** — the patches as data: `execute-threshold-min.ts`,
