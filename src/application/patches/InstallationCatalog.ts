@@ -5,7 +5,7 @@ import type { PatchFilter } from "@session-manager/domain/model/patches/Reports"
 import type { Target } from "@session-manager/domain/model/patches/PatchTargets"
 import type { InstallationsPort } from "@session-manager/domain/ports/outbound/InstallationsPort"
 import type { TextSourcePort } from "@session-manager/domain/ports/outbound/TextSourcePort"
-import { pinnedMagicContext } from "@session-manager/domain/services/Jsonc"
+import { pinnedMagicContext, type EntryEnvironment } from "@session-manager/domain/services/Jsonc"
 
 export interface Catalog {
   readonly loadedSpec: string | null
@@ -18,16 +18,18 @@ export class InstallationCatalog {
     private readonly installations: InstallationsPort,
     private readonly opencodeConfig: TextSourcePort,
     private readonly patches: readonly PatchDefinition[],
+    private readonly env: EntryEnvironment,
   ) {}
 
   async load(): Promise<Catalog> {
     const text = await this.opencodeConfig.read()
-    const loadedSpec = text === null ? null : pinnedMagicContext(text)
+    const loadedSpec = text === null ? null : pinnedMagicContext(text, this.env)
     const copies = await this.installations.list()
     return { loadedSpec, installations: copies.map((copy) => ({ ...copy, loaded: copy.spec === loadedSpec })) }
   }
 
   /** Every patch (or the one named) on the loaded copies (or every copy of the version named), in apply order, or reversed for undo. */
+  // Stryker disable next-line StringLiteral: equivalent — the default is only compared against "undo", so it behaves exactly like "apply".
   async targets(filter: PatchFilter, order: "apply" | "undo" = "apply"): Promise<readonly Target[]> {
     const patches = filter.patch === undefined ? this.patches : this.patches.filter((patch) => patch.id === filter.patch)
     if (patches.length === 0) {

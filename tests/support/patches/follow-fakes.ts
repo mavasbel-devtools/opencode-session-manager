@@ -174,7 +174,7 @@ export class FakeLive implements LivePluginsPort {
   ) {}
   async magicContext(): Promise<readonly LivePlugin[] | null> {
     this.calls += 1
-    const entry = magicContextEntry(this.files.text(CONFIG) ?? "")
+    const entry = magicContextEntry(this.files.text(CONFIG) ?? "", {})
     if (this.answer !== null) return this.answer(entry, this.calls)
     const source = entry === null ? null : entry.startsWith("/") ? `${entry}/index.js` : entry
     return Array.from({ length: this.locations }, (_, i) => ({ directory: `/work/${i}`, source, status: "active" }))
@@ -230,17 +230,17 @@ export function followWorld(options: FollowWorldOptions = {}) {
   const magicContextConfig = new FakeText(options.magicContextConfig === undefined ? '{ "execute_threshold_percentage": 13 }' : options.magicContextConfig, "/config/mc.jsonc")
   const patches = options.patches ?? [followPatch]
   const installations = new FakeInstallations(options.copies ?? [{ spec: "1.0.0", root: "/cache/mc@1.0.0", version: "1.0.0" }])
-  const catalog = new InstallationCatalog(installations, { location: () => CONFIG, read: async () => files.text(CONFIG) ?? null }, patches)
-  const editor = new PluginEntryEditor(files, hash, backups, CONFIG, "opencode.jsonc")
-  const tuiEditor = new PluginEntryEditor(files, hash, backups, TUI, "tui.jsonc")
-  const entries = new ConfigEntrySet(files, editor, tuiEditor)
+  const catalog = new InstallationCatalog(installations, { location: () => CONFIG, read: async () => files.text(CONFIG) ?? null }, patches, {})
+  const editor = new PluginEntryEditor(files, hash, backups, CONFIG, "opencode.jsonc", {})
+  const tuiEditor = new PluginEntryEditor(files, hash, backups, TUI, "tui.jsonc", {})
+  const entries = new ConfigEntrySet(files, editor, tuiEditor, {})
   const switcher = new EntrySwitcher(entries, live, log, magicContextConfig, clock, { timeoutMs: 10_000, pollMs: 1_000, settleMs: 500 })
   const recorder = new AdoptionRecorder(derived, evidence, audit, notifier, store, clock, CONFIG, TUI)
   const stager = new ReleaseStager(managed, installer, files, hash, new FakeTranspile(), patches)
   const prover = new ReleaseProver(sandbox, magicContextConfig)
   const follow = new FollowUseCase(lock, catalog, registry, managed, stager, prover, switcher, live, recorder, audit, clock)
   const rollback = new FollowRollbackUseCase(lock, switcher, store, recorder, audit, clock, files)
-  const entryNow = () => magicContextEntry(files.text(CONFIG) ?? "")
+  const entryNow = () => magicContextEntry(files.text(CONFIG) ?? "", {})
   return {
     files, hash, clock, audit, backups, derived, store, notifier, evidence, lock, registry, managed, installer, sandbox, live, log, entries, tuiEditor,
     magicContextConfig, installations, catalog, editor, switcher, recorder, stager, prover, follow, rollback, entryNow,

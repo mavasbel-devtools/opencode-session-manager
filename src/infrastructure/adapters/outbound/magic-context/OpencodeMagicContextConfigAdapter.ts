@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import type { MagicContextConfigPort } from "@session-manager/domain/ports/outbound/MagicContextConfigPort"
-import { pinnedMagicContext } from "@session-manager/domain/services/Jsonc"
+import { pinnedMagicContext, type EntryEnvironment } from "@session-manager/domain/services/Jsonc"
 import { compareVersions } from "@session-manager/domain/services/Versions"
 
 /**
@@ -13,15 +13,17 @@ import { compareVersions } from "@session-manager/domain/services/Versions"
 export class OpencodeMagicContextConfigAdapter implements MagicContextConfigPort {
   private readonly configDirectory: string
   private readonly cacheRoot: string
+  private readonly env: EntryEnvironment
 
-  constructor(configDirectory: string, cacheRoot: string) {
+  constructor(configDirectory: string, cacheRoot: string, env: EntryEnvironment) {
     this.configDirectory = configDirectory
     this.cacheRoot = cacheRoot
+    this.env = env
   }
 
   pinned(): string | null {
     const file = ["opencode.jsonc", "opencode.json"].map((name) => join(this.configDirectory, name)).find((path) => existsSync(path))
-    return file === undefined ? null : pinnedMagicContext(readFileSync(file, "utf8"))
+    return file === undefined ? null : pinnedMagicContext(readFileSync(file, "utf8"), this.env)
   }
 
   installed(spec: string): string | null {

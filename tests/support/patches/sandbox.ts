@@ -98,13 +98,14 @@ export class Sandbox {
    */
   liveServer(locations = 2, answer: ((entry: string | null, pathname: string) => Response | null) | null = null): ReturnType<typeof Bun.serve> {
     const config = path.join(this.config, "opencode", "opencode.jsonc")
+    const env = this.env()
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
       fetch(request) {
         if (request.headers.get("authorization") !== `Basic ${btoa("opencode:pw")}`) return new Response("", { status: 401 })
         const url = new URL(request.url)
-        const entry = magicContextEntry(readFileSync(config, "utf8"))
+        const entry = magicContextEntry(readFileSync(config, "utf8"), env)
         const custom = answer?.(entry, url.pathname) ?? null
         if (custom !== null) return custom
         if (url.pathname === "/api/debug/location") return Response.json(Array.from({ length: locations }, (_, i) => ({ directory: `/work/${i}` })))

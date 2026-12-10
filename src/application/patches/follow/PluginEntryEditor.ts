@@ -1,7 +1,7 @@
 import type { BackupPort } from "@session-manager/domain/ports/outbound/BackupPort"
 import type { FilesPort } from "@session-manager/domain/ports/outbound/FilesPort"
 import type { HashPort } from "@session-manager/domain/ports/outbound/HashPort"
-import { magicContextEntry, replaceMagicContextEntry } from "@session-manager/domain/services/Jsonc"
+import { magicContextEntry, replaceMagicContextEntry, type EntryEnvironment } from "@session-manager/domain/services/Jsonc"
 
 export type EntryChange =
   | { readonly ok: true; readonly previous: string; readonly backup: string; readonly from: string; readonly to: string }
@@ -21,6 +21,7 @@ export class PluginEntryEditor {
     private readonly backups: BackupPort,
     private readonly config: string,
     private readonly label: string,
+    private readonly env: EntryEnvironment,
   ) {}
 
   location(): string {
@@ -29,15 +30,16 @@ export class PluginEntryEditor {
 
   async current(): Promise<string | null> {
     const bytes = await this.files.read(this.config)
-    return bytes === null ? null : magicContextEntry(text(bytes))
+    return bytes === null ? null : magicContextEntry(text(bytes), this.env)
   }
 
   async set(value: string): Promise<EntryChange> {
     const bytes = await this.files.read(this.config)
     if (bytes === null) return { ok: false, reason: `${this.config} does not exist` }
     const original = text(bytes)
-    const previous = magicContextEntry(original)
-    const next = replaceMagicContextEntry(original, value)
+    const previous = magicContextEntry(original, this.env)
+    const next = replaceMagicContextEntry(original, value, this.env)
+    // Stryker disable next-line ConditionalExpression: equivalent — previous is null exactly when no entry exists, and then next is null too.
     if (previous === null || next === null) return { ok: false, reason: `${this.config} does not have exactly one Magic Context entry` }
     const from = this.hash.sha256(bytes)
     const backup = await this.backups.save({ version: "config", patch: "follow", path: this.label, sha: from }, bytes)

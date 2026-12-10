@@ -50,7 +50,7 @@ describe("the installed program on this machine", () => {
 
   it("finds the copy opencode.jsonc pins", () => {
     const status = JSON.parse(cli("status", "--json").out)
-    const pinned = pinnedMagicContext(readFileSync(path.join(HOME, ".config", "opencode", "opencode.jsonc"), "utf8"))
+    const pinned = pinnedMagicContext(readFileSync(path.join(HOME, ".config", "opencode", "opencode.jsonc"), "utf8"), process.env)
     expect(status.loadedSpec).toBe(pinned)
     expect(status.installations.filter((i: { loaded: boolean }) => i.loaded).length).toBeGreaterThan(0)
   })
@@ -121,10 +121,10 @@ describe("follow against the real registry, Arborist and OpenCode, in a throwawa
       )
       const version: string = adopted.report.version
       const root = path.join(home, ".local", "share", "opencode-session-manager", "patches", "installs", version, "node_modules", "@cortexkit", "opencode-magic-context")
-      expect(pinnedMagicContext(readFileSync(config, "utf8"))).toBe(root)
+      expect(pinnedMagicContext(readFileSync(config, "utf8"), process.env)).toBe(root)
       expect(adopted.report.steps.find((s: { step: string }) => s.step === "prove").detail).toContain('0 "config reload failed"')
       const back = follow("--rollback")
-      expect([back.code, back.report.outcome, pinnedMagicContext(readFileSync(config, "utf8"))]).toEqual([0, "rolled-back", "0.0.1"])
+      expect([back.code, back.report.outcome, pinnedMagicContext(readFileSync(config, "utf8"), process.env)]).toEqual([0, "rolled-back", "0.0.1"])
       expect(readdirSync(path.join(home, "tmp")).filter((name) => name.startsWith("mc-patches-sandbox-"))).toEqual([])
     } finally {
       removeTemporarySync(home)

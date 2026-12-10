@@ -25,17 +25,17 @@ describe("reading OpenCode's configuration for Magic Context", () => {
   })
 
   it("finds the pinned version, `latest` for the bare name, and nothing in a comment", () => {
-    expect(pinnedMagicContext('{ "plugin": [ "other", "@cortexkit/opencode-magic-context@0.47.0", ] }')).toBe("0.47.0")
-    expect(pinnedMagicContext('{ "plugin": ["@cortexkit/opencode-magic-context"] }')).toBe("latest")
-    expect(pinnedMagicContext('{ // "@cortexkit/opencode-magic-context@0.1.0"\n "plugin": [] }')).toBeNull()
+    expect(pinnedMagicContext('{ "plugin": [ "other", "@cortexkit/opencode-magic-context@0.47.0", ] }', {})).toBe("0.47.0")
+    expect(pinnedMagicContext('{ "plugin": ["@cortexkit/opencode-magic-context"] }', {})).toBe("latest")
+    expect(pinnedMagicContext('{ // "@cortexkit/opencode-magic-context@0.1.0"\n "plugin": [] }', {})).toBeNull()
     expect(MAGIC_CONTEXT_PACKAGE).toBe("@cortexkit/opencode-magic-context")
   })
 
   it("reads a folder entry as its absolute path, and null when no entry names Magic Context", () => {
     const folder = "/home/u/.local/share/opencode-session-manager/patches/installs/0.49.56/node_modules/@cortexkit/opencode-magic-context"
-    expect(pinnedMagicContext(`{ "plugin": ["${folder}"] }`)).toBe(folder)
-    expect(pinnedMagicContext('{ "plugin": ["other"] }')).toBeNull()
-    expect(pinnedMagicContext("{}")).toBeNull()
+    expect(pinnedMagicContext(`{ "plugin": ["${folder}"] }`, {})).toBe(folder)
+    expect(pinnedMagicContext('{ "plugin": ["other"] }', {})).toBeNull()
+    expect(pinnedMagicContext("{}", {})).toBeNull()
   })
 })
 
@@ -47,7 +47,7 @@ describe("the Magic Context this machine runs", () => {
   }
 
   it("reads opencode.jsonc (else opencode.json) and the copy OpenCode installed for the spec, newest stamp first", () => {
-    const config = new OpencodeMagicContextConfigAdapter(join(directory, "config"), join(directory, "cache"))
+    const config = new OpencodeMagicContextConfigAdapter(join(directory, "config"), join(directory, "cache"), {})
     expect(config.pinned()).toBeNull()
     mkdirSync(join(directory, "config"), { recursive: true })
     writeFileSync(join(directory, "config", "opencode.json"), '{ "plugin": ["@cortexkit/opencode-magic-context"] }')
@@ -62,6 +62,33 @@ describe("the Magic Context this machine runs", () => {
     expect(config.installed("latest")).toBe("0.46.1")
     mkdirSync(join(directory, "cache", "npm", "@cortexkit", "opencode-magic-context@0.47.0"), { recursive: true })
     expect(config.installed("0.47.0")).toBeNull()
+  })
+
+  it("[UC-MCL-9] reads a {env:HOME} folder entry as its expanded folder", () => {
+    mkdirSync(join(directory, "config"), { recursive: true })
+    writeFileSync(join(directory, "config", "opencode.jsonc"), '{ "plugin": ["{env:HOME}/parts/1.0.0/node_modules/@cortexkit/opencode-magic-context"] }')
+    const config = new OpencodeMagicContextConfigAdapter(join(directory, "config"), join(directory, "cache"), { HOME: "/home/u" })
+    expect(config.pinned()).toBe("/home/u/parts/1.0.0/node_modules/@cortexkit/opencode-magic-context")
+  })
+
+  it("ignores a stamp whose manifest names no string version", () => {
+    const config = new OpencodeMagicContextConfigAdapter(join(directory, "config"), join(directory, "cache"), {})
+    install("0.9.0", "only", '{ "version": 46 }')
+    expect(config.installed("0.9.0")).toBeNull()
+  })
+
+  it("ignores a stamp whose manifest cannot be read", () => {
+    const config = new OpencodeMagicContextConfigAdapter(join(directory, "config"), join(directory, "cache"), {})
+    install("0.9.0", "only", "not json")
+    expect(config.installed("0.9.0")).toBeNull()
+  })
+
+  it("sorts the stamps before taking the newest version", () => {
+    const config = new OpencodeMagicContextConfigAdapter(join(directory, "config"), join(directory, "cache"), {})
+    install("9.9.0", "a", '{ "version": "0.11.0" }')
+    install("9.9.0", "b", '{ "version": "0.9.0" }')
+    install("9.9.0", "c", '{ "version": "0.10.0" }')
+    expect(config.installed("9.9.0")).toBe("0.11.0")
   })
 
   it("asks npm only when told to, compares the versions, and says what it found", async () => {

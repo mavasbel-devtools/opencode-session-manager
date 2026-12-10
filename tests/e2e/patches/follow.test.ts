@@ -101,7 +101,7 @@ afterEach(() => {
 })
 
 const configFile = () => path.join(box.config, "opencode", "opencode.jsonc")
-const entry = () => magicContextEntry(readFileSync(configFile(), "utf8"))
+const entry = () => magicContextEntry(readFileSync(configFile(), "utf8"), {})
 const installed = (version: string) => path.join(box.data, "opencode-session-manager", "patches", "installs", version, "node_modules", MAGIC_CONTEXT_PACKAGE)
 const installs = () => readdirSync(path.join(box.data, "opencode-session-manager", "patches", "installs")).sort()
 async function run(...argv: string[]) {
@@ -132,6 +132,7 @@ const commands = async (patches: readonly PatchDefinition[], seams: Seams = {}) 
       proc: env.OPENCODE_SESSION_MANAGER_PATCHES_PROC ?? "/proc",
       notifyCommand: env.OPENCODE_SESSION_MANAGER_PATCHES_NOTIFY_BIN,
     }),
+    env,
     seams,
   )
 
@@ -227,6 +228,21 @@ describe("follow, through the whole program, on copies of the real Magic Context
       pathname === "/api/plugin" ? Response.json({ location: { directory: "/w" }, data: [{ source: { type: "local", path: `${installed("0.49.35")}/index.js` }, state: { status: "active" } }] }) : null
     const held = await follow()
     expect([held.code, failure(held.report)]).toEqual([1, `the running server still loads ${path.dirname(path.dirname(path.dirname(installed("0.49.35"))))}, which opencode.jsonc no longer names; it is left alone`])
+  })
+
+  it("[UC-MCL-9] [UC-MCL-10] adopts from a {env:HOME} entry and rollback restores it, every other byte unchanged", async () => {
+    const suffix = "/.cache/opencode/npm/@cortexkit/opencode-magic-context@0.49.15/1791693075785/node_modules/@cortexkit/opencode-magic-context"
+    const before = `{\n  // pinned\n  "plugins": [\n    "{env:HOME}${suffix}",\n  ],\n}\n`
+    write(configFile(), before)
+    const { code, report } = await follow()
+    expect([code, report.outcome]).toEqual([0, "adopted"])
+    const published = readFileSync(configFile(), "utf8")
+    expect(published).toBe(before.replace(`"{env:HOME}${suffix}"`, JSON.stringify(`{env:HOME}${installed("0.49.35").slice(box.home.length)}`)))
+    expect(published).not.toContain(box.home)
+    expect(magicContextEntry(published, env)).toBe(installed("0.49.35"))
+    const back = await follow("--rollback")
+    expect([back.code, back.report.outcome]).toEqual([0, "rolled-back"])
+    expect(readFileSync(configFile(), "utf8")).toBe(before)
   })
 })
 
@@ -398,6 +414,18 @@ describe("follow stops, and OpenCode keeps what it loaded", () => {
     expect(failure(await (await commands(ON_035, lying({ integrity: "sha512-x" }))).follow.follow(null))).toMatch(/^tarball integrity sha512-x differs from the registry's sha512-/)
     write(configFile(), `{ "plugins": ["${PINNED}", "${MAGIC_CONTEXT_PACKAGE}"] }`)
     expect(failure(await (await commands(ON_035)).follow.follow(null))).toBe(`${configFile()} does not have exactly one Magic Context entry`)
+  })
+
+  it("[UC-MCL-11N] stops at detect on an entry that expands to no folder, opencode.jsonc byte-identical", async () => {
+    const before = `{\n  "plugins": [\n    "{env:OPENCODE_SESSION_MANAGER_PATCHES_NO_SUCH_VAR}",\n  ],\n}\n`
+    write(configFile(), before)
+    const { code, report } = await follow()
+    expect([code, report.outcome, failure(report), readFileSync(configFile(), "utf8")]).toEqual([
+      1,
+      "stopped",
+      "opencode.jsonc has no Magic Context entry",
+      before,
+    ])
   })
 
   it.skipIf(onlyOn("linux"))("while another run holds the lock, and without an entry (linux only)", async () => {

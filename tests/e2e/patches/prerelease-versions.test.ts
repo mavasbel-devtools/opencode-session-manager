@@ -92,7 +92,7 @@ describe("follow compares prereleases in semver order", () => {
     write(path.join(box.state, "opencode", "service.json"), "not json")
     const { code, report } = await follow()
     expect([code, report.outcome]).toEqual([0, "adopted"])
-    expect(magicContextEntry(readFileSync(path.join(box.config, "opencode", "opencode.jsonc"), "utf8"))).toContain(
+    expect(magicContextEntry(readFileSync(path.join(box.config, "opencode", "opencode.jsonc"), "utf8"), {})).toContain(
       "installs/0.49.50-beta.1/",
     )
   })
@@ -102,7 +102,7 @@ describe("follow compares prereleases in semver order", () => {
     serve("0.49.50-beta")
     const { code, report } = await follow()
     expect([code, report.outcome]).toEqual([0, "adopted"])
-    expect(magicContextEntry(readFileSync(path.join(box.config, "opencode", "opencode.jsonc"), "utf8"))).toContain(
+    expect(magicContextEntry(readFileSync(path.join(box.config, "opencode", "opencode.jsonc"), "utf8"), {})).toContain(
       "installs/0.49.50-beta/",
     )
   })

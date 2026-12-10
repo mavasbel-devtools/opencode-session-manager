@@ -45,6 +45,7 @@ function compose() {
     new OpencodeCacheInstallationsAdapter(box.installations),
     new TextFileAdapter(path.join(box.config, "opencode", "opencode.jsonc")),
     patches,
+    {},
   )
   const inspector = new PatchInspector(files, hash, new ReleaseCatalog(new JsonDerivedReleasesAdapter(path.join(box.data, "derived.json"))), patches)
   const writer = new ChangeWriter(files, hash, backups, audit, new SystemClockAdapter())

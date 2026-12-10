@@ -19,6 +19,7 @@ import { StatusUseCase } from "@session-manager/application/patches/StatusUseCas
 import { UndoUseCase } from "@session-manager/application/patches/UndoUseCase"
 import type { PatchDefinition } from "@session-manager/domain/model/patches/Patch"
 import type { PatchCommands } from "@session-manager/domain/model/patches/PatchCommands"
+import type { EntryEnvironment } from "@session-manager/domain/services/Jsonc"
 import type { FilesPort } from "@session-manager/domain/ports/outbound/FilesPort"
 import type { PackageInstallerPort } from "@session-manager/domain/ports/outbound/PackageInstallerPort"
 import { CompositeInstallationsAdapter } from "@session-manager/infrastructure/adapters/outbound/magic-context/CompositeInstallationsAdapter"
@@ -58,6 +59,7 @@ export function createPatchCommands(
   paths: Paths,
   patches: readonly PatchDefinition[],
   adapters: PatchesPlatformAdapters,
+  env: EntryEnvironment,
   seams: Seams = {},
 ): PatchCommands {
   const real = new NodeFilesAdapter()
@@ -74,7 +76,7 @@ export function createPatchCommands(
     new OpencodeCacheInstallationsAdapter(paths.installations),
     new ManagedInstallationsAdapter(paths.installs),
   ])
-  const catalog = new InstallationCatalog(installations, new TextFileAdapter(paths.opencodeConfig), patches)
+  const catalog = new InstallationCatalog(installations, new TextFileAdapter(paths.opencodeConfig), patches, env)
   const inspector = new PatchInspector(files, hash, new ReleaseCatalog(derived), patches)
   const writer = new ChangeWriter(files, hash, backups, audit, clock)
   const status = new StatusUseCase(catalog, inspector, patches)
@@ -86,8 +88,9 @@ export function createPatchCommands(
   const installer = seams.installer?.(realInstaller) ?? realInstaller
   const entries = new ConfigEntrySet(
     files,
-    new PluginEntryEditor(files, hash, backups, paths.opencodeConfig, "opencode.jsonc"),
-    new PluginEntryEditor(files, hash, backups, paths.tuiConfig, "tui.jsonc"),
+    new PluginEntryEditor(files, hash, backups, paths.opencodeConfig, "opencode.jsonc", env),
+    new PluginEntryEditor(files, hash, backups, paths.tuiConfig, "tui.jsonc", env),
+    env,
   )
   const switcher = new EntrySwitcher(
     entries,

@@ -33,7 +33,7 @@ afterEach(() => box.dispose())
 const adapters = (settings: PatchesPlatformSettings = { proc: "/proc", notifyCommand: undefined }) =>
   patchesPlatformAdapters(currentPlatform(), settings)
 const commands = async (patches: readonly PatchDefinition[], seams: Seams = {}) =>
-  createPatchCommands(resolvePatchPaths(box.env() as CliEnvironment, box.home), patches, await adapters(), seams)
+  createPatchCommands(resolvePatchPaths(box.env() as CliEnvironment, box.home), patches, await adapters(), {}, seams)
 
 describe("refusals on the real files, through the wired program", () => {
   it("refuses a definition whose count or recorded result does not match the real file, writing nothing", async () => {

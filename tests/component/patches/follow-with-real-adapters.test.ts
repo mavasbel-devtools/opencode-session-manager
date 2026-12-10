@@ -32,6 +32,7 @@ import { OpencodeLivePluginsAdapter } from "@session-manager/infrastructure/adap
 import { OpencodeSandboxAdapter } from "@session-manager/infrastructure/adapters/outbound/opencode2/OpencodeSandboxAdapter"
 import { BunTranspileAdapter } from "@session-manager/infrastructure/adapters/outbound/parse/BunTranspileAdapter"
 import { SystemClockAdapter } from "@session-manager/infrastructure/adapters/outbound/system/SystemClockAdapter"
+import type { EntryEnvironment } from "@session-manager/domain/services/Jsonc"
 import { PATCHES } from "@session-manager/domain/patch-definitions/index"
 import { LocalRegistry, tarball } from "@test/support/patches/registry"
 import { Sandbox } from "@test/support/patches/sandbox"
@@ -54,7 +55,7 @@ afterEach(() => {
 })
 
 /** follow and rollback over the real adapters: a local registry, real Arborist, the OpenCode stand-in, a running-server stand-in. */
-function compose() {
+function compose(env: EntryEnvironment = {}) {
   const files = new NodeFilesAdapter()
   const hash = new Sha256Adapter()
   const clock = new SystemClockAdapter()
@@ -72,12 +73,14 @@ function compose() {
     new CompositeInstallationsAdapter([new OpencodeCacheInstallationsAdapter(box.installations), new ManagedInstallationsAdapter(path.join(own, "installs"))]),
     new TextFileAdapter(config),
     PATCHES,
+    env,
   )
   const switcher = new EntrySwitcher(
     new ConfigEntrySet(
       files,
-      new PluginEntryEditor(files, hash, new FsBackupAdapter(path.join(own, "backups")), config, "opencode.jsonc"),
-      new PluginEntryEditor(files, hash, new FsBackupAdapter(path.join(own, "backups")), tui, "tui.jsonc"),
+      new PluginEntryEditor(files, hash, new FsBackupAdapter(path.join(own, "backups")), config, "opencode.jsonc", env),
+      new PluginEntryEditor(files, hash, new FsBackupAdapter(path.join(own, "backups")), tui, "tui.jsonc", env),
+      env,
     ),
     liveAdapter,
     new TextFileAdapter(path.join(box.tmp, "opencode2", "magic-context", "magic-context.log")),
@@ -102,12 +105,12 @@ describe("follow over the real adapters", () => {
     const app = compose()
     const root = path.join(box.data, "opencode-session-manager", "patches", "installs", "0.49.35", "node_modules", MAGIC_CONTEXT_PACKAGE)
     const report = await app.follow.follow(null)
-    expect([report.outcome, report.to, magicContextEntry(readFileSync(app.config, "utf8"))]).toEqual(["adopted", root, root])
+    expect([report.outcome, report.to, magicContextEntry(readFileSync(app.config, "utf8"), {})]).toEqual(["adopted", root, root])
     expect(report.steps.find((step) => step.step === "confirm")!.detail).toStartWith("3 locations load it (active): /work/0, /work/1, /work/2")
     expect(readFileSync(path.join(root, "dist/index-nxrsns5x.js"), "utf8")).toContain("min(1).max(90")
     expect(readFileSync(path.join(root, "dist/index-b6xz3qbe.js"), "utf8")).toContain("return Math.max(0, requested); /* mc-patches: refusal-recovery */")
     const back = await app.rollback.rollback()
-    expect([back.outcome, magicContextEntry(readFileSync(app.config, "utf8"))]).toEqual(["rolled-back", `${MAGIC_CONTEXT_PACKAGE}@0.49.15`])
+    expect([back.outcome, magicContextEntry(readFileSync(app.config, "utf8"), {})]).toEqual(["rolled-back", `${MAGIC_CONTEXT_PACKAGE}@0.49.15`])
   }, 60_000)
 
   it("publishes the entry to opencode.jsonc and tui.jsonc together, and rolls both back", async () => {
@@ -116,7 +119,7 @@ describe("follow over the real adapters", () => {
     writeFileSync(app.tui, before)
     const root = path.join(box.data, "opencode-session-manager", "patches", "installs", "0.49.35", "node_modules", MAGIC_CONTEXT_PACKAGE)
     const report = await app.follow.follow(null)
-    expect([report.outcome, magicContextEntry(readFileSync(app.config, "utf8")), magicContextEntry(readFileSync(app.tui, "utf8"))]).toEqual(["adopted", root, root])
+    expect([report.outcome, magicContextEntry(readFileSync(app.config, "utf8"), {}), magicContextEntry(readFileSync(app.tui, "utf8"), {})]).toEqual(["adopted", root, root])
     expect(report.steps.find((step) => step.step === "publish")!.detail).toContain("tui.jsonc")
     expect(readFileSync(report.evidence!, "utf8")).toContain("tui.jsonc entry:")
     const back = await app.rollback.rollback()
@@ -141,11 +144,28 @@ describe("follow over the real adapters", () => {
     const tuiBefore = createHash("sha256").update(readFileSync(app.tui)).digest("hex")
     const root = path.join(box.data, "opencode-session-manager", "patches", "installs", "0.49.35", "node_modules", MAGIC_CONTEXT_PACKAGE)
     const report = await app.follow.follow(null)
-    expect([report.outcome, magicContextEntry(readFileSync(app.config, "utf8"))]).toEqual(["adopted", root])
+    expect([report.outcome, magicContextEntry(readFileSync(app.config, "utf8"), {})]).toEqual(["adopted", root])
     expect(report.steps.find((step) => step.step === "publish")!.detail).not.toContain("tui.jsonc")
     expect(createHash("sha256").update(readFileSync(app.tui)).digest("hex")).toBe(tuiBefore)
     const back = await app.rollback.rollback()
     expect([back.outcome, readFileSync(app.config, "utf8")]).toEqual(["rolled-back", before])
     expect(createHash("sha256").update(readFileSync(app.tui)).digest("hex")).toBe(tuiBefore)
+  }, 60_000)
+
+  it("[UC-MCL-9] [UC-MCL-10] adopts from a {env:HOME} entry, writes the new folder as {env:HOME}/…, and rolls back to the same form", async () => {
+    const env = { HOME: box.home }
+    const app = compose(env)
+    const cacheRoot = path.join(box.installations, "opencode-magic-context@0.49.15", "1791693075785", "node_modules", MAGIC_CONTEXT_PACKAGE)
+    const before = `{\n  // the plugins\n  "plugins": [\n    "{env:HOME}${cacheRoot.slice(box.home.length)}", // Magic Context\n  ],\n}\n`
+    writeFileSync(app.config, before)
+    const root = path.join(box.data, "opencode-session-manager", "patches", "installs", "0.49.35", "node_modules", MAGIC_CONTEXT_PACKAGE)
+    const report = await app.follow.follow(null)
+    expect(report.outcome).toBe("adopted")
+    const published = readFileSync(app.config, "utf8")
+    expect(published).toBe(before.replace(`"{env:HOME}${cacheRoot.slice(box.home.length)}"`, `"{env:HOME}${root.slice(box.home.length)}"`))
+    expect(published).not.toContain(box.home)
+    expect(magicContextEntry(published, env)).toBe(root)
+    const back = await app.rollback.rollback()
+    expect([back.outcome, readFileSync(app.config, "utf8")]).toEqual(["rolled-back", before])
   }, 60_000)
 })

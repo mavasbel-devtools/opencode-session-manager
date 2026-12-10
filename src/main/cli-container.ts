@@ -27,7 +27,7 @@ import type { TimerPort } from "@session-manager/domain/ports/outbound/TimerPort
 import type { IdentifiersPort } from "@session-manager/domain/ports/outbound/IdentifiersPort"
 import { OpencodeIdentifiersAdapter } from "@session-manager/infrastructure/adapters/outbound/system/OpencodeIdentifiersAdapter"
 import { MagicContextVersionsUseCase } from "@session-manager/application/MagicContextVersionsUseCase"
-import { MAGIC_CONTEXT_PACKAGE } from "@session-manager/domain/services/Jsonc"
+import { MAGIC_CONTEXT_PACKAGE, type EntryEnvironment } from "@session-manager/domain/services/Jsonc"
 import { OpencodeMagicContextConfigAdapter } from "@session-manager/infrastructure/adapters/outbound/magic-context/OpencodeMagicContextConfigAdapter"
 import { NpmRegistryAdapter } from "@session-manager/infrastructure/adapters/outbound/npm/NpmRegistryAdapter"
 import { VerifyCliAdapter } from "@session-manager/infrastructure/adapters/inbound/cli/VerifyCliAdapter"
@@ -315,6 +315,8 @@ export async function buildContainer(environment: CliEnvironment, overrides: Con
     environment,
   })
 
+  // cli.ts passes the whole process.env; {env:NAME} entries are expanded from it, as OpenCode does (HOME defaulted like runtime.homeDirectory()).
+  const entryEnv: EntryEnvironment = { ...(environment as EntryEnvironment), HOME: (environment as EntryEnvironment).HOME || runtime.homeDirectory() }
   const browseCli = new BrowseCliAdapter({
     profiles,
     output,
@@ -328,6 +330,7 @@ export async function buildContainer(environment: CliEnvironment, overrides: Con
       new OpencodeMagicContextConfigAdapter(
         joinPath(environment.XDG_CONFIG_HOME || joinPath(runtime.homeDirectory(), ".config"), "opencode"),
         joinPath(environment.XDG_CACHE_HOME || joinPath(runtime.homeDirectory(), ".cache"), "opencode"),
+        entryEnv,
       ),
       environment.OPENCODE_SESSION_MANAGER_OFFLINE
         ? null
@@ -337,6 +340,7 @@ export async function buildContainer(environment: CliEnvironment, overrides: Con
   })
 
   const helpCli = new HelpCliAdapter(output, packageJson.version)
+  // Stryker disable next-line StringLiteral: equivalent — run only compares mode to "version", so "help" and "" behave the same.
   const help = { run: (argv: readonly string[]) => helpCli.run(argv, "help") }
   const version = { run: (argv: readonly string[]) => helpCli.run(argv, "version") }
 
@@ -344,7 +348,7 @@ export async function buildContainer(environment: CliEnvironment, overrides: Con
   const patchAdapters = await patchesPlatformAdapters(runtime.platform(), { proc: patchPaths.proc, notifyCommand: patchPaths.notifyCommand })
   const errors = new StderrOutputAdapter()
   const patchesCli = new PatchesCliAdapter(
-    createPatchCommands(patchPaths, PATCHES, patchAdapters, overrides.patches ?? {}),
+    createPatchCommands(patchPaths, PATCHES, patchAdapters, entryEnv, overrides.patches ?? {}),
     { out: (text: string) => output.line(text), err: (text: string) => errors.line(text) },
     packageJson.version,
   )

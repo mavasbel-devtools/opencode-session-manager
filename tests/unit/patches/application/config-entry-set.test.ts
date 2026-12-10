@@ -13,9 +13,9 @@ function world(files: Record<string, string>) {
   const store = new FakeFiles(files)
   const backups = new FakeBackups()
   const hash = new FakeHash()
-  const primary = new PluginEntryEditor(store, hash, backups, PRIMARY, "opencode.jsonc")
-  const secondary = new PluginEntryEditor(store, hash, backups, TUI, "tui.jsonc")
-  return { store, backups, primary, secondary, set: new ConfigEntrySet(store, primary, secondary), hash }
+  const primary = new PluginEntryEditor(store, hash, backups, PRIMARY, "opencode.jsonc", {})
+  const secondary = new PluginEntryEditor(store, hash, backups, TUI, "tui.jsonc", {})
+  return { store, backups, primary, secondary, set: new ConfigEntrySet(store, primary, secondary, {}), hash }
 }
 
 describe("ConfigEntrySet: publishing both configuration files", () => {
@@ -379,5 +379,32 @@ describe("ConfigEntrySet: putting back a partly written tui.jsonc", () => {
     })
     expect([w.store.text(PRIMARY), w.store.text(TUI)]).toEqual([text(NEW), text(OLD)])
     expect(w.store.replaces).toEqual([TUI, PRIMARY])
+  })
+})
+
+describe("ConfigEntrySet: a {env:HOME} entry", () => {
+  const HOME = "/home/u"
+  const at = (version: string) => `{env:HOME}/parts/${version}/node_modules/@cortexkit/opencode-magic-context`
+  const expanded = (version: string) => `${HOME}/parts/${version}/node_modules/@cortexkit/opencode-magic-context`
+
+  it("[UC-MCL-10] set and revert keep a {env:HOME} entry's form in opencode.jsonc and tui.jsonc", async () => {
+    const store = new FakeFiles({ [PRIMARY]: text(at("1.0.0")), [TUI]: text(at("1.0.0")) })
+    const backups = new FakeBackups()
+    const hash = new FakeHash()
+    const env = { HOME }
+    const set = new ConfigEntrySet(
+      store,
+      new PluginEntryEditor(store, hash, backups, PRIMARY, "opencode.jsonc", env),
+      new PluginEntryEditor(store, hash, backups, TUI, "tui.jsonc", env),
+      env,
+    )
+    const change = await set.set(expanded("2.0.0"))
+    expect(change.ok).toBe(true)
+    if (!change.ok) return
+    expect(change.previous).toEqual({ opencode: expanded("1.0.0"), tui: expanded("1.0.0") })
+    expect([store.text(PRIMARY), store.text(TUI)]).toEqual([text(at("2.0.0")), text(at("2.0.0"))])
+    const back = await set.revert(change.previous)
+    expect(back.ok).toBe(true)
+    expect([store.text(PRIMARY), store.text(TUI)]).toEqual([text(at("1.0.0")), text(at("1.0.0"))])
   })
 })

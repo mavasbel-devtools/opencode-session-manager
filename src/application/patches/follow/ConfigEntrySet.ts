@@ -1,6 +1,6 @@
 import type { EntryChange, PluginEntryEditor } from "@session-manager/application/patches/follow/PluginEntryEditor"
 import type { FilesPort } from "@session-manager/domain/ports/outbound/FilesPort"
-import { magicContextEntries } from "@session-manager/domain/services/Jsonc"
+import { magicContextEntries, type EntryEnvironment } from "@session-manager/domain/services/Jsonc"
 
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes)
 const same = (left: Uint8Array, right: Uint8Array) =>
@@ -38,6 +38,7 @@ export class ConfigEntrySet {
     private readonly files: FilesPort,
     private readonly primary: PluginEntryEditor,
     private readonly secondary: PluginEntryEditor,
+    private readonly env: EntryEnvironment,
   ) {}
 
   location(): string {
@@ -56,7 +57,7 @@ export class ConfigEntrySet {
   private async ready(editor: PluginEntryEditor): Promise<Ready | { ok: false; reason: string }> {
     const bytes = await this.files.read(editor.location())
     if (bytes === null) return { ok: false, reason: `${editor.location()} does not exist` }
-    if (magicContextEntries(text(bytes)).length !== 1) {
+    if (magicContextEntries(text(bytes), this.env).length !== 1) {
       return { ok: false, reason: `${editor.location()} does not have exactly one Magic Context entry` }
     }
     return { ok: true, bytes }
@@ -66,7 +67,7 @@ export class ConfigEntrySet {
     const primary = await this.ready(this.primary)
     if (!primary.ok) return primary
     const found = await this.files.read(this.secondary.location())
-    const count = found === null ? 0 : magicContextEntries(text(found)).length
+    const count = found === null ? 0 : magicContextEntries(text(found), this.env).length
     if (count > 1) return { ok: false, reason: `${this.secondary.location()} does not have exactly one Magic Context entry` }
     const secondary = count === 1 ? found : null
     const first = await this.primary.set(value)
@@ -116,7 +117,7 @@ export class ConfigEntrySet {
       const found = await this.files.read(this.secondary.location())
       if (found === null) return { ok: false, reason: `${this.secondary.location()} does not exist` }
       // A tui.jsonc without a Magic Context entry is not published there, so it is left as it is.
-      if (magicContextEntries(text(found)).length > 0) {
+      if (magicContextEntries(text(found), this.env).length > 0) {
         const changed = await this.secondary.set(previous.tui)
         if (!changed.ok) return changed
         second = changed
