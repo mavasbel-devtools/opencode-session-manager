@@ -27,6 +27,7 @@ import type { PatchDefinition } from "@session-manager/domain/model/patches/Patc
  * 0.49.63 (sha512-A4ezV8dr…Lu9A==): `dist/context-aaht09yh.js` and `dist/v2/context-hk9x7ngz.js`;
  * `refusal-recovery` changes both first, so `before` is that patch's `after`. Evidence:
  * docs/reference/2026-11-19-19-04-magic-context-0.49.63-patches.md.
+ * 0.49.153 (sha512-NQcjHKvk…kMOA==): the fold is absent from the published package; nothing to change.
  */
 
 const FIND = `      if (proof.sourceDigest !== foldDigest(reader.hostIdentity()) || proof.admissionID !== cut.id || proof.summaryDigest !== foldDigest(cut.data.summary ?? "")) {
@@ -135,6 +136,10 @@ export const foldProvenanceHeal: PatchDefinition = {
           replacements: [{ find: FIND, replace: REPLACE, count: 1 }],
         },
       ],
+    },
+    {
+      version: "0.49.153",
+      files: [],
     },
   ],
 }

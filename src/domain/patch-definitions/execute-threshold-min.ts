@@ -58,6 +58,10 @@ import type { PatchDefinition } from "@session-manager/domain/model/patches/Patc
  * 0.49.63 (sha512-A4ezV8dr…Lu9A==): `dist/index-6nqz8hsz.js` and `dist/v2/server-rz6g5xne.js`, byte-identical to
  * 0.49.56's; text, counts and anchors unchanged. Evidence:
  * docs/reference/2026-11-19-19-04-magic-context-0.49.63-patches.md.
+ *
+ * 0.49.153 (sha512-NQcjHKvk…kMOA==): rebuilt under `dist/index-r3f85n7y.js` and
+ * `dist/v2/server-arfzfxe8.js`; the same three `min(20).max(90` hits remain under
+ * `execute_threshold_percentage`, 51 characters after it.
  */
 export const executeThresholdMin: PatchDefinition = {
   id: "execute-threshold-min",
@@ -365,6 +369,23 @@ export const executeThresholdMin: PatchDefinition = {
           path: "dist/v2/server-rz6g5xne.js",
           before: "87b0c1c43f6aa7213d5305c44e0d8f62715cf9bda805c1304f7cf2f3b3b23b39",
           after: "b36ea6de8ff6ec6fda9211eec126ac0495ee6425d8c728529af34e817d0c3e20",
+          replacements: [{ find: "min(20).max(90", replace: "min(1).max(90", count: 3 }],
+        },
+      ],
+    },
+    {
+      version: "0.49.153",
+      files: [
+        {
+          path: "dist/index-r3f85n7y.js",
+          before: "263283248b003821460c07ec46268bbf3253fa5aec222d338b37953157dfd782",
+          after: "a73e42a2fb83e5a11729bc9f4731aa85094642b7d921d4cce1fe07ba27a29474",
+          replacements: [{ find: "min(20).max(90", replace: "min(1).max(90", count: 3 }],
+        },
+        {
+          path: "dist/v2/server-arfzfxe8.js",
+          before: "285349af368fe24c7ae0588ec06a4605028ea1888ac8386e89029d87482cea15",
+          after: "4cfdeef87fd2cecf8c9bbe58260cf831fa936d1e5b4a13bebf6233e85884deaa",
           replacements: [{ find: "min(20).max(90", replace: "min(1).max(90", count: 3 }],
         },
       ],

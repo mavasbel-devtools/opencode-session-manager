@@ -54,6 +54,10 @@ import type { PatchDefinition } from "@session-manager/domain/model/patches/Patc
  * 0.49.63 (sha512-A4ezV8dr…Lu9A==): `dist/context-aaht09yh.js`, `dist/index-bqd5dmm4.js` and
  * `dist/v2/context-hk9x7ngz.js`; the five texts, counts and anchors as in 0.49.56, the thrown refusal
  * 527 characters after its anchor. Evidence: docs/reference/2026-11-19-19-04-magic-context-0.49.63-patches.md.
+ *
+ * 0.49.153 (sha512-NQcjHKvk…kMOA==): `dist/context-1ycb4jwy.js`, `dist/index-gemsjt5f.js` and
+ * `dist/v2/context-300xephn.js`; the five texts and counts are unchanged. The thrown refusal now sits
+ * 935 characters after its anchor because the async wrapper's catch grew; its window is 1200.
  */
 const MARK = "/* mc-patches: refusal-recovery */"
 
@@ -131,7 +135,7 @@ export const refusalRecovery: PatchDefinition = {
         files: 2,
         shapes: [THROWN, THROWN_0_49_37],
         anchor: "deps.onPassPermission?.(sessionId, postTransformResult.prefixMutationPermitted)",
-        window: 600,
+        window: 1200,
       },
       { name: "aborted refusal", files: 2, shapes: [ABORTED], anchor: "clearEmergencyDropSample(db, sessionId);", window: 300 },
     ],
@@ -307,6 +311,29 @@ export const refusalRecovery: PatchDefinition = {
           path: "dist/v2/context-hk9x7ngz.js",
           before: "2855791409dfb52216abcb66c3d52f337a45037e4708a02588122decdbffc1f4",
           after: "3e22172353e017f71c9324f6378f66168fd935a092d28a05d4621288cf21e000",
+          replacements: [WAIT, STATUS, TOAST, THROWN_0_49_37, ABORTED],
+        },
+      ],
+    },
+    {
+      version: "0.49.153",
+      files: [
+        {
+          path: "dist/context-1ycb4jwy.js",
+          before: "e7a174a25bbd05f71076bb79e766e318e22770b201e64b08dd2a334cc54c287d",
+          after: "3010e6823554fa34bf858c5ae81c02b9e5ff1bfeaf62ac277a7b5a057bcf75a9",
+          replacements: [TOAST],
+        },
+        {
+          path: "dist/index-gemsjt5f.js",
+          before: "4eb4620b32523eff20229ce44f6cfc7cd7a6a7c8b8b8668071c54e396f1b0e08",
+          after: "d64eaf2921f4b6564a04ec7b5a111e1e145def36a6703291aa8930249d30c060",
+          replacements: [WAIT, STATUS, THROWN_0_49_37, ABORTED],
+        },
+        {
+          path: "dist/v2/context-300xephn.js",
+          before: "e9aadce78758d971945ab1748435a092920bd973297e615003763d231fb6c90f",
+          after: "34286fa438f9a80b2e0ba89fb6cd87820189bc3057a497af9ea1a98071d6a208",
           replacements: [WAIT, STATUS, TOAST, THROWN_0_49_37, ABORTED],
         },
       ],
