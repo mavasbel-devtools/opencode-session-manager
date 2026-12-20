@@ -25,3 +25,4 @@ that were later reversed are not listed.
 | 2026-11-17 | Restore the open session when a reconnect re-sync sends the TUI home, by verifying it and navigating back with a bounded backoff. | `fd94929fc294f871ce52462f45ff52e07aaeffae` |
 | 2026-11-18 | Retry the routed reconnect re-sync on a transient error or HTTP 503 instead of letting the TUI show an error. | `076882ccbd1ca938c633181e263c87fc476d56d5` |
 | 2026-11-19 | Have `patches follow` publish the plugin entry to `opencode.jsonc` and, when it exists, `tui.jsonc`, and roll both back together. | `098498d3af77ecf411b9c30eb082d875e39fc7e3` |
+| 2026-12-20 | Keep the reconnect re-sync retrying after the five backoff waits at a steady 10 s interval with no attempt cap; stop on success, a loaded session, a route change or a non-transient error. Rejected: a host fork, a fixed longer attempt cap and a 60 s total cap. | `fix-session-reconnect-retry` |

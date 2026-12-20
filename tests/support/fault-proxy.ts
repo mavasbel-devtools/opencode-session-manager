@@ -24,8 +24,13 @@
 // real transport failure (a reset, an aborted fetch), never an HTTP status.
 // The request it records carries status 0, because no response was ever
 // written.
+//
+// `fail-window` answers 503 to every target-session GET for FAIL_WINDOW_MS
+// (default 22000 ms), measured from the first target GET in that mode, then
+// forwards again. It reproduces the 22 s 503 window the session reconnect met
+// after the host slept.
 
-export type FaultMode = "pass" | "stall" | "stall-then-fail" | "stall-then-404" | "stall-then-hold";
+export type FaultMode = "pass" | "stall" | "stall-then-fail" | "stall-then-404" | "stall-then-hold" | "fail-window";
 
 export interface FaultRequest {
   readonly ts: number;
@@ -54,6 +59,7 @@ const VALID_MODES: ReadonlyArray<FaultMode> = [
   "stall-then-fail",
   "stall-then-404",
   "stall-then-hold",
+  "fail-window",
 ];
 
 export function isFaultMode(value: string): value is FaultMode {
@@ -123,6 +129,9 @@ export function startFaultProxy(options: FaultProxyOptions): FaultProxy {
   let current: FaultMode = "pass";
   let failedOnce = false;
   let stalledOnce = false;
+  let windowStartedAt: number | null = null;
+  const rawWindow = Number(process.env["FAIL_WINDOW_MS"] ?? 22_000);
+  const failWindowMs = Number.isFinite(rawWindow) && rawWindow >= 0 ? rawWindow : 22_000;
   const log: Array<FaultRequest> = [];
 
   function record(method: string, path: string, status: number): void {
@@ -163,6 +172,13 @@ export function startFaultProxy(options: FaultProxyOptions): FaultProxy {
 
       const isTargetGet =
         method === "GET" && url.pathname === `/api/session/${target}` && url.search === "";
+      if (isTargetGet && current === "fail-window") {
+        if (windowStartedAt === null) windowStartedAt = Date.now();
+        if (Date.now() - windowStartedAt < failWindowMs) {
+          record(method, path, 503);
+          return new Response("", { status: 503 });
+        }
+      }
       if (
         isTargetGet &&
         (current === "stall-then-fail" || current === "stall-then-404" || current === "stall-then-hold") &&
@@ -248,6 +264,7 @@ export function startFaultProxy(options: FaultProxyOptions): FaultProxy {
       current = next;
       failedOnce = false;
       stalledOnce = false;
+      windowStartedAt = null;
     },
     mode(): FaultMode {
       return current;

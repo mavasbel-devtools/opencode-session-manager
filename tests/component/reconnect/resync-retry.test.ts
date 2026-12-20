@@ -5,7 +5,7 @@ import { ReconnectRestoreV2Adapter } from "@session-manager/infrastructure/adapt
 import { ResyncRetryV2Adapter } from "@session-manager/infrastructure/adapters/inbound/tui/ResyncRetryV2Adapter"
 import { V2ResyncRouteAdapter } from "@session-manager/infrastructure/adapters/outbound/tui/V2ResyncRouteAdapter"
 import { V2SessionNavigatorAdapter } from "@session-manager/infrastructure/adapters/outbound/tui/V2SessionNavigatorAdapter"
-import type { ResyncRequest } from "@session-manager/domain/model/ResyncRetry"
+import { RESYNC_BACKOFF, RESYNC_RETRY_INTERVAL, type ResyncRequest } from "@session-manager/domain/model/ResyncRetry"
 import type { RetryResyncPort } from "@session-manager/domain/ports/inbound/RetryResyncPort"
 import type { TimerPort } from "@session-manager/domain/ports/outbound/TimerPort"
 import { setupWith } from "@session-manager/main/v2/tui"
@@ -80,9 +80,12 @@ function setupWorld(options: {
     context.route = route
     navigate(route)
   }
-  context.data.session.sync = options.sync
+  context.data.session.sync = async (sessionID, syncOptions) => {
+    await options.sync(sessionID, syncOptions)
+    context.sessions.set(sessionID, { id: sessionID, title: "Lean Formalization" })
+  }
   context.route = options.route ?? { type: "session", sessionID: "ses_a" }
-  if (options.loaded !== false) context.sessions.set("ses_a", { id: "ses_a", title: "Lean Formalization" })
+  if (options.loaded === true) context.sessions.set("ses_a", { id: "ses_a", title: "Lean Formalization" })
 
   const sleeps: number[] = []
   const timer: TimerPort = {
@@ -230,8 +233,8 @@ describe("resync retry after a reconnect", () => {
     expect(world.sleeps).toEqual([500])
   })
 
-  it("[UC-RR6N] resolves after six failures when the session is loaded", async () => {
-    const script = scriptedSync(...Array.from({ length: 6 }, () => statusError(503)))
+  it("[UC-RR6N] keeps retrying past six failures and resolves when a later attempt succeeds", async () => {
+    const script = scriptedSync(...Array.from({ length: 20 }, () => statusError(503)), "ok")
     const world = setupWorld({ sync: script.sync })
     disposers.push(world.dispose)
 
@@ -240,22 +243,56 @@ describe("resync retry after a reconnect", () => {
     expect(world.context.route).toEqual({ type: "session", sessionID: "ses_a" })
     expect(world.context.toasts).toEqual([])
     expect(world.context.navigations).toEqual([])
-    expect(script.calls()).toBe(6)
-    expect(world.sleeps).toEqual([500, 1000, 2000, 4000, 8000])
+    expect(script.calls()).toBe(21)
+    expect(world.sleeps).toEqual([...RESYNC_BACKOFF, ...Array.from({ length: 15 }, () => RESYNC_RETRY_INTERVAL)])
   })
 
-  it("[UC-RR6N] rethrows the last error after six failures when the session is not loaded", async () => {
-    const script = scriptedSync(...Array.from({ length: 6 }, () => statusError(503)))
-    const world = setupWorld({ sync: script.sync, loaded: false })
+  it("[UC-RR2] keeps the session through a 22 s outage: six failures, then success after the steady 10 s wait", async () => {
+    const script = scriptedSync(...Array.from({ length: 6 }, () => statusError(503)), "ok")
+    const world = setupWorld({ sync: script.sync })
+    disposers.push(world.dispose)
+
+    await runRouteEffect(world.context, "ses_a")
+
+    expect(world.context.route).toEqual({ type: "session", sessionID: "ses_a" })
+    expect(world.context.toasts).toEqual([])
+    expect(world.context.navigations).toEqual([])
+    expect(script.calls()).toBe(7)
+    expect(world.sleeps).toEqual([...RESYNC_BACKOFF, RESYNC_RETRY_INTERVAL])
+  })
+
+  it("[UC-RR13] resolves after one transient failure when the session is already loaded, without waiting", async () => {
+    const script = scriptedSync(statusError(503))
+    const world = setupWorld({ sync: script.sync, loaded: true })
+    disposers.push(world.dispose)
+
+    await runRouteEffect(world.context, "ses_a")
+
+    expect(world.context.route).toEqual({ type: "session", sessionID: "ses_a" })
+    expect(world.context.toasts).toEqual([])
+    expect(world.context.navigations).toEqual([])
+    expect(script.calls()).toBe(1)
+    expect(world.sleeps).toEqual([])
+  })
+
+  it("[UC-RR12] rethrows after the seventh failure when the route leaves during a steady wait", async () => {
+    const errors = Array.from({ length: 8 }, () => statusError(503))
+    const script = scriptedSync(...errors)
+    const world = setupWorld({
+      sync: script.sync,
+      onSleep: (count, context) => {
+        if (count === 7) context.route = { type: "home" }
+      },
+    })
     disposers.push(world.dispose)
 
     await runRouteEffect(world.context, "ses_a")
 
     expect(world.context.route).toEqual({ type: "home" })
-    expect(world.context.toasts).toEqual([TOAST])
-    expect(world.context.navigations).toEqual([{ type: "home" }])
-    expect(script.calls()).toBe(6)
-    expect(world.sleeps).toEqual([500, 1000, 2000, 4000, 8000])
+    expect(world.context.toasts).toEqual([])
+    expect(world.context.navigations).toEqual([])
+    expect(script.calls()).toBe(7)
+    expect(world.sleeps).toEqual([...RESYNC_BACKOFF, RESYNC_RETRY_INTERVAL, RESYNC_RETRY_INTERVAL])
   })
 
   it("[UC-RR7N] passes an ineligible call through untouched", async () => {

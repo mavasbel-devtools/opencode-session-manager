@@ -375,21 +375,26 @@ test that expands `~` points `HOME` at a temporary directory.
 
 The TUI registers `container.resyncRetry` for every V2 TUI (never
 Herdr-gated): `RetryResyncUseCase` owns the retry loop over `RESYNC_BACKOFF`
-through the reused `TimerPort`, behind `ResyncRetryV2Adapter` (the one wrapper
-installed on `data.session.sync`, kept on the session store under
+and then `RESYNC_RETRY_INTERVAL` through the reused `TimerPort`, behind
+`ResyncRetryV2Adapter` (the one wrapper installed on `data.session.sync`, kept
+on the session store under
 `Symbol.for("opencode-session-manager.resync-retry")`: one slot, re-pointed at
 the newest context by the next setup, never unwrapped by `cleanup`) and
 `V2ResyncRouteAdapter` (`routedSessionID` from `ctx.ui.router.current()`,
 `isLoaded` from `ctx.data.session.get(id)`). The pure classifier is
 `classifyResyncError` in `src/domain/model/ResyncRetry.ts` (`RESYNC_BACKOFF`
-500/1000/2000/4000/8000, six attempts; a 503 and a transport code transient; a
-404 and `SessionNotFoundError` missing; anything else other). Tests: the
-classifier in `tests/unit/domain/resync-retry.test.ts`, the loop in
+500/1000/2000/4000/8000 for the first five waits, then a steady
+`RESYNC_RETRY_INTERVAL` of 10000 ms with no attempt cap; a 503 and a transport
+code transient; a 404 and `SessionNotFoundError` missing; anything else other).
+A retry loop ends on success, on a loaded session after a transient failure,
+on a non-transient error (rethrows at once), or when the route leaves the
+session (rethrows). Tests: the classifier in
+`tests/unit/domain/resync-retry.test.ts`, the loop in
 `tests/unit/application/retry-resync.test.ts`, the adapters in
 `tests/unit/infrastructure/resync-retry-adapter.test.ts` and
 `tests/unit/infrastructure/v2-resync-route-adapter.test.ts`, the wired feature
-in `tests/component/reconnect/resync-retry.test.ts` (`[UC-RR1]`…`[UC-RR11]`,
-the `N` negatives among them), and the real OpenCode 2.3.0 TUI and service in
+in `tests/component/reconnect/resync-retry.test.ts` (`[UC-RR1]`…`[UC-RR13]`
+including `N` negatives), and the real OpenCode 2.3.0 TUI and service in
 `tests/live/tui-resync-retry.test.ts`.
 
 ### Restore after reconnect (F12)
@@ -440,7 +445,7 @@ definitions).
 | `LocationRepair.ts` | plugin | explicit online repair plans, skips, and reports |
 | `GitWorktree.ts` | plugin, sessions | the Git work tree a folder belongs to as its `.git` entries describe it, repair plans, link outcomes |
 | `ReconnectRestore.ts` | sessions | the pure reconnect-restore trigger (`decideRestore`): the open session, the last reconnect, deletions and recent restores → `none` / `verify` / `navigate` / `giveUp`; `WINDOW` 10000, `RESTORE_LIMIT` 3 per 60 s, `VERIFY_BACKOFF` 500/1000/2000/4000/8000 |
-| `ResyncRetry.ts` | sessions | the pure re-sync retry policy: `classifyResyncError` (`missing` / `transient` / `other`), `isSessionNotFound`, `httpStatus`, `RESYNC_BACKOFF` 500/1000/2000/4000/8000, `ResyncRequest` |
+| `ResyncRetry.ts` | sessions | the pure re-sync retry policy: `classifyResyncError` (`missing` / `transient` / `other`), `isSessionNotFound`, `httpStatus`, `RESYNC_BACKOFF` 500/1000/2000/4000/8000, `RESYNC_RETRY_INTERVAL` 10000, `ResyncRequest` |
 | `Verify.ts` | sessions | `verify`: finding kinds and their severity, a session's Magic Context vitals, the report and its text (`verifyLines`) |
 | `Build.ts` | maintenance | the six checks of a compacted copy |
 | `Database.ts` | maintenance | page statistics, schema, header and per-table fingerprints of a database |
@@ -563,7 +568,7 @@ alive), `FollowLockPort.ts` (one `follow` run at a time) (patches).
 | `RelocateSessionsUseCase.ts` | sessions | `relocate`: sessions in mapped folders (with their sub-agent sessions) get their new folder and the project OpenCode derives there, text naming an old folder is rewritten, Magic Context links and merges their projects; on working copies, checked, swapped in together |
 | `ApplyQueueUseCase.ts` | sessions | run the browser's queue as one whole-session sync per direction |
 | `RestoreAfterReconnectUseCase.ts` | sessions | restore after reconnect: the async verify loop over `VERIFY_BACKOFF` while the route is still home; `exists` → open + restored-toast, `missing` → nothing, all `failed` → one info notify |
-| `RetryResyncUseCase.ts` | sessions | re-sync retry: the retry loop over `RESYNC_BACKOFF` for the routed `children: true` call only; stops when the route leaves, resolves when the session is loaded, else rethrows the last error |
+| `RetryResyncUseCase.ts` | sessions | re-sync retry: the unbounded retry loop over `RESYNC_BACKOFF` then `RESYNC_RETRY_INTERVAL` for the routed `children: true` call only; stops on success, on a loaded session after a failure, or when the route leaves or the error is non-transient (rethrows) |
 | `ForkSessionUseCase.ts` | sessions | `fork` and the browser's `F`: OpenCode's own fork through the running server (writes nothing itself) |
 | `RebuildContextUseCase.ts` | sessions | `context wrapup|recomp` and the browser's `W`/`R`: one session at a time through the OpenCode server, followed in the store (read-only); refuses a session Magic Context already works on |
 | `MagicContextVersionsUseCase.ts` | sessions | the Magic Context OpenCode loads here and the newest on npm (the browser's header) |

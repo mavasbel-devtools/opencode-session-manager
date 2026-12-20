@@ -42,9 +42,12 @@ async function setupWorld(options: {
   prepare?: (context: FakeContext) => void
 }): Promise<FakeContext> {
   const context = fakeTuiContext()
-  context.data.session.sync = options.sync
+  context.data.session.sync = async (sessionID, syncOptions) => {
+    await options.sync(sessionID, syncOptions)
+    context.sessions.set(sessionID, { id: sessionID, title: "Lean Formalization" })
+  }
   context.route = options.route ?? { type: "session", sessionID: "ses_a" }
-  if (options.loaded !== false) context.sessions.set("ses_a", { id: "ses_a", title: "Lean Formalization" })
+  if (options.loaded === true) context.sessions.set("ses_a", { id: "ses_a", title: "Lean Formalization" })
   options.prepare?.(context)
   cleanups.push((await loadTui()).setup(context))
   return context
@@ -240,26 +243,41 @@ describe("re-sync retry through the real v2 entry", () => {
     expect(script.calls()).toBe(1)
   }, 30_000)
 
-  it("[UC-RR6N] resolves after six failures when the session is loaded, and rethrows the last error when it is not", async () => {
-    const loaded = scripted(...Array.from({ length: 6 }, () => statusError(503)))
-    const kept = await setupWorld({ sync: loaded.sync })
+  it("[UC-RR2] keeps the session through a 22 s outage: six failures, then success after the steady 10 s wait", async () => {
+    const script = scripted(...Array.from({ length: 6 }, () => statusError(503)), "ok")
+    const context = await setupWorld({ sync: script.sync })
 
-    await runRouteEffect(kept, "ses_a")
+    await runRouteEffect(context, "ses_a")
 
-    expect(kept.route).toEqual({ type: "session", sessionID: "ses_a" })
-    expect(kept.toasts).toEqual([])
-    expect(kept.navigations).toEqual([])
-    expect(loaded.calls()).toBe(6)
-
-    const missing = scripted(...Array.from({ length: 6 }, () => statusError(503)))
-    const gone = await setupWorld({ sync: missing.sync, loaded: false })
-
-    await runRouteEffect(gone, "ses_a")
-
-    expect(gone.toasts).toEqual([TOAST])
-    expect(gone.navigations).toEqual([{ type: "home" }])
-    expect(missing.calls()).toBe(6)
+    expect(context.route).toEqual({ type: "session", sessionID: "ses_a" })
+    expect(context.toasts).toEqual([])
+    expect(context.navigations).toEqual([])
+    expect(script.calls()).toBe(7)
   }, 120_000)
+
+  it("[UC-RR6N] keeps retrying past six failures and resolves when a later attempt succeeds", async () => {
+    const script = scripted(...Array.from({ length: 7 }, () => statusError(503)), "ok")
+    const context = await setupWorld({ sync: script.sync })
+
+    await runRouteEffect(context, "ses_a")
+
+    expect(context.route).toEqual({ type: "session", sessionID: "ses_a" })
+    expect(context.toasts).toEqual([])
+    expect(context.navigations).toEqual([])
+    expect(script.calls()).toBe(8)
+  }, 120_000)
+
+  it("[UC-RR13] resolves after one transient failure when the session is already loaded", async () => {
+    const script = scripted(statusError(503))
+    const context = await setupWorld({ sync: script.sync, loaded: true })
+
+    await runRouteEffect(context, "ses_a")
+
+    expect(context.route).toEqual({ type: "session", sessionID: "ses_a" })
+    expect(context.toasts).toEqual([])
+    expect(context.navigations).toEqual([])
+    expect(script.calls()).toBe(1)
+  }, 30_000)
 
   it("[UC-RR7N] passes an ineligible call through untouched, exactly one call with the error unchanged", async () => {
     const noChildrenError = statusError(503)

@@ -1,4 +1,4 @@
-// LIVE tier: F11 — the re-sync retry — on the real OpenCode 2.3.0 TUI.
+// LIVE tier: F11 — the re-sync retry — on the real OpenCode 2.5.1 TUI.
 //
 // Same harness as `tui-reconnect-restore.test.ts`: a disposable isolated host
 // (private XDG dirs, the plugin built from `dist/` and installed as in
@@ -26,8 +26,12 @@
 //   stopped when that GET is logged, and 3 s later restarted on the same port
 //   in `pass` → 0 `OpenCode` samples through restart + 60 s and a 200 for the
 //   target after the restart.
-// - LR4 [UC-RR6N]: as LR3 with a 25 s hold, so the retries run out (15.5 s)
-//   while the session is loaded: the call resolves, the route stays.
+// - LR4 [UC-RR2][UC-RR6N]: as LR3 with a 25 s hold, longer than the first five
+//   waits (15.5 s), so the steady 10 s retry carries the call through the
+//   outage: the route stays and a 200 for the target follows the restart.
+// - LR5 [UC-RR2][UC-RR6N]: `fail-window` returns 503 to every target GET for
+//   22 s from the first target GET; at least two 503s and a first 200 at or
+//   after window start + 22 s, 0 `OpenCode` samples after mount.
 import { afterAll, beforeAll, describe, expect, it } from "bun:test"
 import { appendFile, mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import os from "node:os"
@@ -240,14 +244,12 @@ describe.skipIf(!executable)("re-sync retry keeps the session open (live)", () =
       await logTitle("lr1", `${Date.now()} armed-stall-then-fail`)
 
       // The 45 s watchdog fires on the stalled stream; the reconnect's re-sync
-      // GET fails once with 503 and F11 retries it.
+      // GET fails once with 503. OpenCode 2.5.1 keeps the session loaded after
+      // a 503, so F11's loaded-session stop resolves without a second GET;
+      // when 2.3.0 evicted it the retry path ran. Either way the route stays.
       const failed = await untilRequest(proxy, (entry) => entry.method === "GET" && entry.path === targetPath && entry.status === 503, 150_000)
       const failedAt = failed.ts
       await logTitle("lr1", `${Date.now()} fp-503 ts=${failedAt}`)
-
-      // The retry (500 ms first backoff) must resolve against the server.
-      const later200 = await untilRequest(proxy, (entry) => entry.method === "GET" && entry.path === targetPath && entry.status === 200 && entry.ts > failedAt, 30_000)
-      await logTitle("lr1", `${Date.now()} fp-200 ts=${later200.ts}`)
 
       // The stock TUI shows its error toast and navigates home on the re-sync
       // rejection; F11 keeps the call alive, so both screens stay on the route.
@@ -269,10 +271,10 @@ describe.skipIf(!executable)("re-sync retry keeps the session open (live)", () =
       // the window these scenarios name begins at mount, so a pre-mount sample is not a home navigation.
       const openCodeSamples = sampler.samples.filter((sample) => sample.ts >= mountedAt && sample.title === "OpenCode")
       const targetGets = proxy.requests().filter((entry) => entry.method === "GET" && entry.path === targetPath)
+      const later200 = targetGets.find((entry) => entry.status === 200 && entry.ts > failedAt)
       expect({
         openCodeSamples: openCodeSamples.map((sample) => sample.ts),
         failures: targetGets.filter((entry) => entry.status === 503).length,
-        later200: later200.ts,
         samples: sampler.samples.length,
       }).toMatchObject({ openCodeSamples: [], failures: 1 })
       expect(sampler.samples.length).toBeGreaterThan(0)
@@ -282,8 +284,8 @@ describe.skipIf(!executable)("re-sync retry keeps the session open (live)", () =
       expect(screenPlus3).not.toContain("Session unavailable")
 
       await writeRequests("lr1", proxy.requests())
-      await recordRun({ lr: "LR1", ts: Date.now(), sessionID, port: portOf(proxy), fp: proxy.url, mountedAt, failedAt, retry200At: later200.ts, samples: sampler.samples.length, openCodeSamples: openCodeSamples.length, screens: ["live-lr1-screen-plus1s.txt", "live-lr1-screen-plus3s.txt"] })
-      console.log(`resync-retry-evidence ${JSON.stringify({ lr: 1, sessionID, mountedAt, failedAt, retry200At: later200.ts, samples: sampler.samples.length, openCodeSamples: openCodeSamples.length })}`)
+      await recordRun({ lr: "LR1", ts: Date.now(), sessionID, port: portOf(proxy), fp: proxy.url, mountedAt, failedAt, retry200At: later200?.ts ?? null, samples: sampler.samples.length, openCodeSamples: openCodeSamples.length, screens: ["live-lr1-screen-plus1s.txt", "live-lr1-screen-plus3s.txt"] })
+      console.log(`resync-retry-evidence ${JSON.stringify({ lr: 1, sessionID, mountedAt, failedAt, retry200At: later200?.ts ?? null, samples: sampler.samples.length, openCodeSamples: openCodeSamples.length })}`)
     } finally {
       await sampler.stop().catch(() => undefined)
       await stopPane(paneID)
@@ -405,7 +407,7 @@ describe.skipIf(!executable)("re-sync retry keeps the session open (live)", () =
     }
   }, 400_000)
 
-  it("LR4 [UC-RR6N] survives a 25 s outage when the retries run out", async () => {
+  it("LR4 [UC-RR2][UC-RR6N] survives a 25 s outage past the first five waits", async () => {
     const title = "Resync retry live LR4"
     const expected = `OC | ${title}`
     const sessionID = await createTitledSession(title)
@@ -422,9 +424,9 @@ describe.skipIf(!executable)("re-sync retry keeps the session open (live)", () =
       const mountedAt = Date.now()
       await logTitle("lr4", `${mountedAt} mounted`)
 
-      // Same hold as LR3, but longer than the retry budget (six attempts over
-      // 15.5 s): the retries run out while the session is loaded, so UC-RR6N's
-      // "resolve, keep the route" branch applies.
+      // Same hold as LR3, but longer than the first five waits (15.5 s): the
+      // steady `RESYNC_RETRY_INTERVAL` (10 s) retry keeps the call alive and
+      // the 200 after the restart resolves it, so the route stays.
       proxy.setMode("stall-then-hold")
       const held = await untilRequest(proxy, (entry) => entry.method === "GET" && entry.path === targetPath && entry.status === 0, 150_000)
       await logTitle("lr4", `${Date.now()} fp-held ts=${held.ts}`)
@@ -439,8 +441,7 @@ describe.skipIf(!executable)("re-sync retry keeps the session open (live)", () =
       const restartAt = Date.now()
       await logTitle("lr4", `${restartAt} proxy-restarted port=${port} attempts=${attempts}`)
 
-      // The exhausted call resolved with the route kept; the reconnect after
-      // the restart re-syncs again and this one is a first attempt (200).
+      // The retry that lands after the restart resolves with the route kept.
       const later200 = await untilRequest(restarted, (entry) => entry.method === "GET" && entry.path === targetPath && entry.status === 200, 60_000)
       await logTitle("lr4", `${Date.now()} fp-200 ts=${later200.ts}`)
 
@@ -459,6 +460,63 @@ describe.skipIf(!executable)("re-sync retry keeps the session open (live)", () =
       await recordRun({ lr: "LR4", ts: Date.now(), sessionID, port, fp: proxy.url, mountedAt, heldAt: held.ts, outageAt, restartAt, restartAttempts: attempts, restartedPort: portOf(restarted), retry200At: later200.ts, samples: sampler.samples.length, openCodeSamples: openCodeSamples.length })
       console.log(`resync-retry-evidence ${JSON.stringify({ lr: 4, sessionID, port, heldAt: held.ts, restartAt, attempts, retry200At: later200.ts, samples: sampler.samples.length, openCodeSamples: openCodeSamples.length })}`)
     } finally {
+      await sampler.stop().catch(() => undefined)
+      await stopPane(paneID)
+      proxy.stop()
+    }
+  }, 400_000)
+
+  it("LR5 [UC-RR2][UC-RR6N] keeps the session through a 22 s target-session 503 window", async () => {
+    const title = "Resync retry live LR5"
+    const expected = `OC | ${title}`
+    const sessionID = await createTitledSession(title)
+    process.env["FAIL_WINDOW_MS"] = "22000"
+    const proxy = startFaultProxy({ upstream: host!.url, targetSessionID: sessionID })
+    proxies.push(proxy)
+    proxy.setMode("stall")
+    const paneID = await startTuiInNewPane(sessionID, proxy.url, "live-lr5")
+    const targetPath = `/api/session/${sessionID}`
+    const port = portOf(proxy)
+    const sampler = startSampling(paneID, "lr5")
+
+    try {
+      await untilTitle(paneID, "lr5", (seen) => seen === expected, 90_000, 1_000)
+      const mountedAt = Date.now()
+      await logTitle("lr5", `${mountedAt} mounted`)
+
+      // First unload the session the way the outage did: hold the reconnect
+      // GET open, drop it at the socket, then restart the proxy on the same
+      // port in fail-window mode so every target GET gets 503 for 22 s.
+      proxy.setMode("stall-then-hold")
+      const held = await untilRequest(proxy, (entry) => entry.method === "GET" && entry.path === targetPath && entry.status === 0, 150_000)
+      await logTitle("lr5", `${Date.now()} fp-held ts=${held.ts}`)
+      proxy.stop()
+
+      const { proxy: restarted, attempts } = await restartProxyOnPort(host!.url, sessionID, port)
+      proxies.push(restarted)
+      restarted.setMode("fail-window")
+      const first503 = await untilRequest(restarted, (entry) => entry.method === "GET" && entry.path === targetPath && entry.status === 503, 60_000)
+      await logTitle("lr5", `${Date.now()} fp-503 ts=${first503.ts}`)
+      const windowStart = first503.ts
+      const later200 = await untilRequest(restarted, (entry) => entry.method === "GET" && entry.path === targetPath && entry.status === 200 && entry.ts >= windowStart + 22_000, 90_000)
+      await logTitle("lr5", `${Date.now()} fp-200 ts=${later200.ts}`)
+
+      await Bun.sleep(Math.max(0, later200.ts + 3_000 - Date.now()))
+      await sampler.stop()
+
+      const openCodeSamples = sampler.samples.filter((sample) => sample.ts >= mountedAt && sample.title === "OpenCode")
+      const targetGets = restarted.requests().filter((entry) => entry.method === "GET" && entry.path === targetPath)
+      const failures = targetGets.filter((entry) => entry.status === 503)
+      expect({ openCodeSamples: openCodeSamples.map((sample) => sample.ts), later200: later200.ts, samples: sampler.samples.length }).toMatchObject({ openCodeSamples: [] })
+      expect(failures.length).toBeGreaterThanOrEqual(2)
+      expect(later200.ts - windowStart).toBeGreaterThanOrEqual(22_000)
+      expect(sampler.samples.length).toBeGreaterThan(0)
+
+      await writeRequests("lr5", restarted.requests())
+      await recordRun({ lr: "LR5", ts: Date.now(), sessionID, port, fp: restarted.url, mountedAt, heldAt: held.ts, restartAttempts: attempts, windowStart, first200At: later200.ts, failures: failures.length, samples: sampler.samples.length, openCodeSamples: openCodeSamples.length })
+      console.log(`resync-retry-evidence ${JSON.stringify({ lr: 5, sessionID, port, heldAt: held.ts, attempts, windowStart, first200At: later200.ts, failures: failures.length, samples: sampler.samples.length, openCodeSamples: openCodeSamples.length })}`)
+    } finally {
+      delete process.env["FAIL_WINDOW_MS"]
       await sampler.stop().catch(() => undefined)
       await stopPane(paneID)
       proxy.stop()

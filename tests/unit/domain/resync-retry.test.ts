@@ -4,6 +4,7 @@ import {
   httpStatus,
   isSessionNotFound,
   RESYNC_BACKOFF,
+  RESYNC_RETRY_INTERVAL,
   RESYNC_TRANSIENT_MESSAGES,
 } from "@session-manager/domain/model/ResyncRetry"
 
@@ -45,10 +46,14 @@ function statusError(status: number): Error {
 }
 
 describe("RESYNC_BACKOFF", () => {
-  it("[UC-RR6N] fixes five waits: six attempts and about 15.5 s in total", () => {
+  it("[UC-RR6N] fixes five waits: 500, 1000, 2000, 4000 and 8000 ms", () => {
     expect(RESYNC_BACKOFF).toEqual([500, 1000, 2000, 4000, 8000])
     expect(RESYNC_BACKOFF).toHaveLength(5)
     expect(RESYNC_BACKOFF.reduce((total: number, wait: number) => total + wait, 0)).toBe(15500)
+  })
+
+  it("[UC-RR2] continues at a steady 10 s wait after the five backoffs", () => {
+    expect(RESYNC_RETRY_INTERVAL).toBe(10_000)
   })
 })
 

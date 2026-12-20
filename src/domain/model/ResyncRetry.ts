@@ -9,10 +9,13 @@
  * chain to depth 5 and performs no I/O.
  */
 
-/** Delays before each retry: five waits, six attempts, about 15.5 s in total. */
+/** Delays before the first five retries; after them every retry waits RESYNC_RETRY_INTERVAL. */
 export const RESYNC_BACKOFF: readonly [number, number, number, number, number] = Object.freeze([
   500, 1000, 2000, 4000, 8000,
 ] as const);
+
+/** The steady wait after RESYNC_BACKOFF is spent: retries continue while the route names the session and the failure is transient. */
+export const RESYNC_RETRY_INTERVAL = 10_000;
 
 /** Lowercase transport fragments the host puts in `message` or `code`; any one makes the failure transient. */
 export const RESYNC_TRANSIENT_MESSAGES: readonly string[] = Object.freeze([
