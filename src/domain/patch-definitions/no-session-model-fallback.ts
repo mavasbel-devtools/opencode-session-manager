@@ -43,10 +43,10 @@ import type { PatchDefinition } from "@session-manager/domain/model/patches/Patc
  * 0.49.63 (sha512-A4ezV8dr…Lu9A==): rebuilt under `dist/index-4yjn3er4.js` and
  * `dist/v2/server-8hcxmt1w.js`; the 0.49.19 text occurs once in each, with the anchor and distance
  * unchanged. Evidence: docs/reference/2026-11-19-19-04-magic-context-0.49.63-patches.md.
- *
- * 0.49.153 (sha512-NQcjHKvk…kMOA==): the fallback chain moved into `historianFallbackChain(args)`;
- * the same 0.49.19 spread occurs once in `dist/index-b915scc5.js` and `dist/v2/server-f9p53ktw.js`,
- * 113 characters after `const primary = toModelEntry(args.model);`.
+ * 0.49.153 (sha512-NQcjHKvk…MOA==): `dist/index-b915scc5.js` and `dist/v2/server-f9p53ktw.js`; batch history
+ * selection moved into `historianFallbackChain`, so the anchor is now the primary model lookup 113
+ * characters before the 0.49.19 text (once in each). Evidence:
+ * docs/reference/2026-12-20-22-16-magic-context-0.49.153-patches.md.
  */
 const FIND = "...args.fallbackModelId ? [{ model: args.fallbackModelId }] : []"
 const FIND_0_49_19 = "...!primary && args.fallbackModelId ? [{ model: args.fallbackModelId }] : []"
@@ -57,8 +57,8 @@ export const noSessionModelFallback: PatchDefinition = {
   title: "the historian never retries on the parent session's model",
   reason: "Only configured models may run the historian; the built-in session-model last resort used paid models.",
   evidence: "docs/reference/2026-10-22-01-14-magic-context-0.49.15-no-session-model-fallback.md",
-  // From 0.49.15 the spread sits 113 characters after `const primary = toModelEntry(args.model);`,
-  // once in each of the two bundles; in 0.49.153 the enclosing function is `historianFallbackChain`.
+  // In 0.49.15, 0.49.19 and 0.49.35 the spread sits 207 characters after the start of
+  // `runFallbackHistorianPass`, once in each of the two bundles.
   matcher: {
     directory: "dist",
     extension: ".js",

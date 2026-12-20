@@ -30,7 +30,10 @@ import type { PatchDefinition } from "@session-manager/domain/model/patches/Patc
  * 0.49.63 (sha512-A4ezV8dr…Lu9A==): `dist/index-6athgjba.js` and `dist/v2/server-rthnpmbp.js`,
  * byte-identical to 0.49.56's; texts, counts and anchors unchanged. Evidence:
  * docs/reference/2026-11-19-19-04-magic-context-0.49.63-patches.md.
- * 0.49.153 (sha512-NQcjHKvk…kMOA==): the fold is absent from the published package; nothing to change.
+ * 0.49.153 (sha512-NQcjHKvk…MOA==): the identity is already `${stat.ino}:${stat.birthtimeMs}` in
+ * the bundle (`fileIdentity` in `dist/index-wwc2wxyh.js`); no site text remains, so the optional
+ * matcher matches nothing and the release is empty. Evidence:
+ * docs/reference/2026-12-20-22-16-magic-context-0.49.153-patches.md.
  */
 
 const ACQUIRED = "const acquiredIdentity = identity || `${stat.dev}:${stat.ino}:${stat.birthtimeMs}`;"

@@ -58,10 +58,9 @@ import type { PatchDefinition } from "@session-manager/domain/model/patches/Patc
  * 0.49.63 (sha512-A4ezV8dr…Lu9A==): `dist/index-6nqz8hsz.js` and `dist/v2/server-rz6g5xne.js`, byte-identical to
  * 0.49.56's; text, counts and anchors unchanged. Evidence:
  * docs/reference/2026-11-19-19-04-magic-context-0.49.63-patches.md.
- *
- * 0.49.153 (sha512-NQcjHKvk…kMOA==): rebuilt under `dist/index-r3f85n7y.js` and
- * `dist/v2/server-arfzfxe8.js`; the same three `min(20).max(90` hits remain under
- * `execute_threshold_percentage`, 51 characters after it.
+ * 0.49.153 (sha512-NQcjHKvk…MOA==): `dist/index-r3f85n7y.js` and `dist/v2/server-arfzfxe8.js`; the same
+ * three places, anchor and distance. Evidence:
+ * docs/reference/2026-12-20-22-16-magic-context-0.49.153-patches.md.
  */
 export const executeThresholdMin: PatchDefinition = {
   id: "execute-threshold-min",

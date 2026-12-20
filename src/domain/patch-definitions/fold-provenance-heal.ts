@@ -27,7 +27,11 @@ import type { PatchDefinition } from "@session-manager/domain/model/patches/Patc
  * 0.49.63 (sha512-A4ezV8dr…Lu9A==): `dist/context-aaht09yh.js` and `dist/v2/context-hk9x7ngz.js`;
  * `refusal-recovery` changes both first, so `before` is that patch's `after`. Evidence:
  * docs/reference/2026-11-19-19-04-magic-context-0.49.63-patches.md.
- * 0.49.153 (sha512-NQcjHKvk…kMOA==): the fold is absent from the published package; nothing to change.
+ * 0.49.153 (sha512-NQcjHKvk…MOA==): the guard first reads `const source = reader.hostIdentity();`
+ * and compares `foldDigest(source)`; the second shape keeps that line and splits only the
+ * comparison. It occurs once in `dist/context-1ycb4jwy.js` and `dist/v2/context-300xephn.js`;
+ * `refusal-recovery` changes both first, so `before` is that patch's `after`. Evidence:
+ * docs/reference/2026-12-20-22-16-magic-context-0.49.153-patches.md.
  */
 
 const FIND = `      if (proof.sourceDigest !== foldDigest(reader.hostIdentity()) || proof.admissionID !== cut.id || proof.summaryDigest !== foldDigest(cut.data.summary ?? "")) {
@@ -36,6 +40,26 @@ const FIND = `      if (proof.sourceDigest !== foldDigest(reader.hostIdentity())
       }`
 
 const REPLACE = `      const hostDigest = foldDigest(reader.hostIdentity());
+      if (proof.admissionID !== cut.id || proof.summaryDigest !== foldDigest(cut.data.summary ?? "")) {
+        this.report(sessionID, "replay refused: invalid checkpoint floor or provenance");
+        return false;
+      }
+      if (proof.sourceDigest !== hostDigest) {
+        this.report(sessionID, "replay provenance refreshed after the store identity changed");
+        saved.proof = { ...proof, sourceDigest: hostDigest };
+        const refreshed = encodeAdmissionV3(saved);
+        await this.admissions.set(this.admissionKey(sessionID), { payload: refreshed, digest: foldDigest(refreshed) });
+      }`
+
+
+const FIND_SOURCE = `      const source = reader.hostIdentity();
+      if (proof.sourceDigest !== foldDigest(source) || proof.admissionID !== cut.id || proof.summaryDigest !== foldDigest(cut.data.summary ?? "")) {
+        this.report(sessionID, "replay refused: invalid checkpoint floor or provenance");
+        return false;
+      }`
+
+const REPLACE_SOURCE = `      const source = reader.hostIdentity();
+      const hostDigest = foldDigest(source);
       if (proof.admissionID !== cut.id || proof.summaryDigest !== foldDigest(cut.data.summary ?? "")) {
         this.report(sessionID, "replay refused: invalid checkpoint floor or provenance");
         return false;
@@ -62,7 +86,7 @@ export const foldProvenanceHeal: PatchDefinition = {
       {
         name: "admission guard",
         files: 2,
-        shapes: [{ find: FIND, replace: REPLACE, count: 1 }],
+        shapes: [{ find: FIND, replace: REPLACE, count: 1 }, { find: FIND_SOURCE, replace: REPLACE_SOURCE, count: 1 }],
         anchor: "const proof = saved.proof;",
         window: 300,
       },
@@ -139,7 +163,20 @@ export const foldProvenanceHeal: PatchDefinition = {
     },
     {
       version: "0.49.153",
-      files: [],
+      files: [
+        {
+          path: "dist/context-1ycb4jwy.js",
+          before: "3010e6823554fa34bf858c5ae81c02b9e5ff1bfeaf62ac277a7b5a057bcf75a9",
+          after: "952364bafef6e631138beee6c9be655f934479cbbed785badd99915805b382c5",
+          replacements: [{ find: FIND_SOURCE, replace: REPLACE_SOURCE, count: 1 }],
+        },
+        {
+          path: "dist/v2/context-300xephn.js",
+          before: "34286fa438f9a80b2e0ba89fb6cd87820189bc3057a497af9ea1a98071d6a208",
+          after: "69a4130775f1d6f2d3d0a49bef9a216cdf4a66db1e5809add3fd12d15f172832",
+          replacements: [{ find: FIND_SOURCE, replace: REPLACE_SOURCE, count: 1 }],
+        },
+      ],
     },
   ],
 }

@@ -54,10 +54,10 @@ import type { PatchDefinition } from "@session-manager/domain/model/patches/Patc
  * 0.49.63 (sha512-A4ezV8dr…Lu9A==): `dist/context-aaht09yh.js`, `dist/index-bqd5dmm4.js` and
  * `dist/v2/context-hk9x7ngz.js`; the five texts, counts and anchors as in 0.49.56, the thrown refusal
  * 527 characters after its anchor. Evidence: docs/reference/2026-11-19-19-04-magic-context-0.49.63-patches.md.
- *
- * 0.49.153 (sha512-NQcjHKvk…kMOA==): `dist/context-1ycb4jwy.js`, `dist/index-gemsjt5f.js` and
- * `dist/v2/context-300xephn.js`; the five texts and counts are unchanged. The thrown refusal now sits
- * 935 characters after its anchor because the async wrapper's catch grew; its window is 1200.
+ * 0.49.153 (sha512-NQcjHKvk…MOA==): `dist/context-1ycb4jwy.js` (toast), `dist/index-gemsjt5f.js`
+ * (the other four) and `dist/v2/context-300xephn.js` (all five); the thrown refusal is 935 characters
+ * after its anchor, so that site's window is 1200. Evidence:
+ * docs/reference/2026-12-20-22-16-magic-context-0.49.153-patches.md.
  */
 const MARK = "/* mc-patches: refusal-recovery */"
 
@@ -121,7 +121,7 @@ export const refusalRecovery: PatchDefinition = {
   // In 0.49.35 each hit sits 143 (wait), 311 (status), 247 (toast), 88 (thrown) and 208 (aborted)
   // characters after its anchor, in exactly two files per site. From 0.49.37 the thrown refusal sits
   // 295 characters after the pass-permission callback and uses its own shape; from 0.49.46 two
-  // host-checkpoint lines in the same catch push that distance to 526, so its window is 600. Every
+  // host-checkpoint lines in the same catch push that distance to 526, so its window is 600 through 0.49.63 and 1200 in 0.49.153 (935 characters after the anchor). Every
   // other distance is unchanged through 0.49.56; from 0.49.53 the anchor has no trailing semicolon.
   matcher: {
     directory: "dist",
@@ -328,7 +328,7 @@ export const refusalRecovery: PatchDefinition = {
           path: "dist/index-gemsjt5f.js",
           before: "4eb4620b32523eff20229ce44f6cfc7cd7a6a7c8b8b8668071c54e396f1b0e08",
           after: "d64eaf2921f4b6564a04ec7b5a111e1e145def36a6703291aa8930249d30c060",
-          replacements: [WAIT, STATUS, THROWN_0_49_37, ABORTED],
+          replacements: TRANSFORM_0_49_37,
         },
         {
           path: "dist/v2/context-300xephn.js",
