@@ -4,8 +4,9 @@ An [OpenCode](https://opencode.ai) 2 plugin and a command-line program for the
 sessions OpenCode keeps on disk. The plugin shows the open session's ID and
 title, transfers a session to another folder, repairs location records, and
 keeps a reconnecting TUI on the session it was showing. The program browses,
-verifies, syncs, relocates and compacts OpenCode stores offline, and keeps the
-installed Magic Context release patched and auditable.
+verifies, syncs, relocates and compacts OpenCode stores offline, cleans old,
+orphan and inconsistent session data online with a pre-change snapshot, and
+keeps the installed Magic Context release patched and auditable.
 
 The repository is the merger of four earlier tools — `opencode-session-id`,
 `opencode-sessions-transfer`, `opencode-db-manager` and
@@ -128,14 +129,118 @@ The families, one line each; `--help` is authoritative for flags
 | `context wrapup`, `context recomp` | run Magic Context's own commands through a running OpenCode |
 | `fork` | fork a session through a running OpenCode |
 | `preflight`, `rehearse`, `run`, `rollback` | verified offline compaction of `opencode.db` and restore of a backup |
+| `clean plan`, `clean run`, `clean rollback` | snapshot, clean and compact old or orphan session data online, and restore the snapshot offline |
 | `patches status\|apply\|undo\|check\|inspect\|effect\|notify\|follow` | patch the installed Magic Context copy; `patches --help` for details |
 
 A data home is the folder that holds the OpenCode and Magic Context stores; the
 layout is in [Storage layout](docs/architecture.md#storage-layout). The default
-data home is `$XDG_DATA_HOME`, else `~/.local/share` (`src/domain/model/Profile.ts`). Commands that write a store refuse
-while OpenCode runs or a process holds the store open; `sessions`, `verify`,
-`preflight` and `context copy` are read-only and allowed while OpenCode runs.
+data home is `$XDG_DATA_HOME`, else `~/.local/share` (`src/domain/model/Profile.ts`). Commands that write a store offline refuse
+while OpenCode runs or a process holds the store open; `clean run` is the single
+online exception and writes only under the store locks after snapshotting both
+stores (`AGENTS.md` section 3 rule 17). `sessions`, `verify`, `preflight`,
+`clean plan` and `context copy` are read-only and allowed while OpenCode runs.
 The exact refusal rules are in `AGENTS.md` section 3.
+
+### Cleaning old session data
+
+`clean` removes sessions inactive for longer than a cutoff, deletes orphan
+session rows, repairs structural inconsistencies, keeps project-scoped state,
+snapshots every existing store before the first write and compacts each store
+online. The usage lines (`src/infrastructure/adapters/inbound/cli/CleanCliAdapter.ts`):
+
+```sh
+opencode-session-manager clean plan   [--data <dataHome>] [--older-than 30d] [--repair all|none] [--no-vacuum] [--json]
+opencode-session-manager clean run    [--data <dataHome>] [--older-than 30d] [--repair all|none] [--no-vacuum] [--json]
+opencode-session-manager clean rollback <backupDir> [--data <dataHome>] [--json]
+```
+
+Defaults and flags (`src/domain/model/Cleanup.ts`):
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--data <dataHome>` | `$XDG_DATA_HOME`, else `~/.local/share` | profile whose `opencode/opencode.db` and `cortexkit/magic-context/context.db` are cleaned |
+| `--older-than <N>d` | `30d` | positive whole number of days; a session is expired when its newest `time_updated` is strictly less than `now - N days`; one exactly at the cutoff is kept |
+| `--repair <all\|none>` | `all` | `all` also repairs structural mismatches; `none` only deletes (dangling memory sources are still nulled) |
+| `--no-vacuum` | vacuum on | skip the online `VACUUM`, reported as `vacuum: skipped` |
+| `--json` | off | print the report as snake_case JSON instead of text |
+
+`clean plan` and `clean run` accept all five flags; `clean rollback` accepts
+only `<backupDir>`, `--data` and `--json` and refuses the other flags as usage
+errors (exit 2).
+
+**`clean plan`** opens both stores read-only: no lock, no writes and no backup.
+It reports expired sessions per generation (legacy `session`, `session_v2`,
+overlap counted once), expired messages and parts, orphan and repairable rows
+in both stores, stale Magic Context rows, project-path mismatches and memory
+source references that would be cleared. A missing `context.db` is reported as
+`context.db: not-installed`; a missing `opencode.db` is a failure (exit 1).
+
+**`clean run`**:
+
+1. Takes `<store>.session-manager.lock` through `StoreLockService` for all its
+   stores or none, then checks free space.
+2. Snapshots every existing store with `VACUUM INTO` into
+   `<dataHome>/clean-backup-<timestamp>/` (`opencode.db`, and `context.db` when
+   installed), switches each snapshot to WAL and checks its integrity before the
+   first write. An existing backup folder is refused.
+3. Cleans OpenCode in one `BEGIN IMMEDIATE` transaction: deletes dependent rows
+   before session rows (`part`/`session_part`, other session-keyed rows,
+   `message`/`session_message`, `blob_ref`), then the expired `session_v2` and
+   legacy `session` rows together when an overlapping id's newest timestamp is
+   expired; deletes orphan messages, parts, session-keyed rows and blob
+   references, then unreferenced blobs. With `--repair all` it also sets
+   `session_part.session_id` to its parent message's session and clears
+   dangling `session_v2.parent_id`, `session_v2.fork_session_id` and legacy
+   `session.parent_id`.
+4. Cleans Magic Context (when installed) in one `BEGIN IMMEDIATE` transaction
+   after the OpenCode transaction commits: deletes session-scoped rows in Magic
+   Context's own `SESSION_SCOPED_TABLES` order, including `message_history_fts`
+   rows through `message_fts_rowid_map` and the matching
+   `schema_migrations_meta` keys. With `--repair all` it also deletes stale
+   message-history, FTS and map rows and stale compartments with their dependent
+   rows, repairs `session_projects.project_path` from Magic Context's project
+   identity, and deletes `session_projects` rows of absent sessions. A dangling
+   `memories.source_session_id` is set to `NULL` (also with `--repair none`)
+   while every memory, embedding and verification stays. Project-scoped tables
+   and rows (memories, project notes, primers, user memories, project state and
+   the rest) are never deleted.
+5. Checks postconditions inside each transaction before commit:
+   `PRAGMA integrity_check` is `ok`, `PRAGMA foreign_key_check` has 0
+   violations, no expired session or repaired orphan remains, preserved row
+   counts are unchanged, every non-dangling memory is kept, and FTS rows match
+   their map rows. Any mismatch rolls back that store's transaction and throws
+   `CleanupVerificationError`; the report phase is `failed` when OpenCode fails
+   and `partial` when Magic Context fails after OpenCode committed.
+6. Unless `--no-vacuum`, compacts each store online after both commits: a fresh
+   read-write connection with `PRAGMA busy_timeout = 5000`, WAL checkpoint,
+   `VACUUM` outside any transaction, another checkpoint, before/after pages,
+   freelist, bytes and integrity. A busy store is retried at most 3 attempts,
+   1000 ms apart; after that `DatabaseBusyError` reports `vacuum.status =
+   "blocked"`, the cleanup stays committed, the backup is kept and the command
+   exits 1. Live files are never renamed.
+
+Both store adapters refuse an unknown ordinary table or column
+(`UnknownStoreSchemaError`) and a corrupt store before any write. A missing
+`opencode.db` is refused; a missing `context.db` means only OpenCode is cleaned.
+Backups are never deleted automatically. This online write path is the single
+exception to the offline swap and read-only-source rules, stated as rule 17 in
+`AGENTS.md` section 3 and described under [F13 Clean](docs/architecture.md#f13-clean).
+
+**`clean rollback <backupDir>`** restores `opencode.db` (and `context.db` when
+its snapshot exists or a live `context.db` exists) through the existing offline
+rollback path: it refuses while OpenCode runs or a store is held, refuses
+before restoring any store when a needed snapshot is missing, parks the stores
+that were in place beside the snapshot and clears stale locks.
+
+Output is the text lines of `cleanupLines` (`src/domain/model/Cleanup.ts`), or
+with `--json` the snake_case report: `phase` (`plan`, `completed`, `partial`,
+`failed`), `dry_run`, `options`, `now_ms`, `cutoff_ms`, `data_home`,
+`opencode_db`, `context_db`, `opencode`, `context`, `opencode_result`,
+`context_result`, `snapshot`, `backup_dir`, `vacuum`, `postconditions`, `ok`
+and `error`. Exit codes: 0 done or plan ok, 1 failure, partial, blocked vacuum
+or refusal, 2 usage error. `verify` reads an OpenCode store without the legacy
+`message` table as zero v1 messages instead of failing with `no such table:
+message`, so it can check a profile after cleanup.
 
 ### Environment variables
 

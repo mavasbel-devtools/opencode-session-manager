@@ -1,11 +1,14 @@
 import { test } from "bun:test"
 import assert from "node:assert/strict"
-import { chmodSync, existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Database } from "bun:sqlite"
+import { DatabaseBusyError } from "@session-manager/domain/errors/DatabaseBusyError"
 import { BunSqliteAdapter } from "@session-manager/infrastructure/adapters/outbound/sqlite/BunSqliteAdapter"
+import { openStore } from "@session-manager/infrastructure/adapters/outbound/sqlite/engine/Store"
 import { fileSha, makeDatabase, makePlainDatabase } from "@test/support/maintenance/database"
+import { relative, sourceFiles } from "@test/support/source-files"
 
 const adapter = new BunSqliteAdapter()
 
@@ -134,4 +137,134 @@ test("vacuumInto compacts without writing the source, and refuses an existing ta
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
+})
+
+test("vacuumInPlace compacts in place, truncates the WAL and reports before and after statistics", () => {
+  const directory = mkdtempSync(join(tmpdir(), "oc-compact-sqlite-"))
+  try {
+    const file = join(directory, "opencode.db")
+    makeDatabase(file)
+    const wal = `${file}-wal`
+    const keeper = new Database(file)
+    keeper.query("select 1").get()
+    const writer = new Database(file)
+    writer.exec("pragma wal_autocheckpoint = 0")
+    writer.exec("insert into project values ('p-wal-frames')")
+    writer.close()
+    try {
+      assert.ok(statSync(wal).size > 0, "the WAL holds uncheckpointed frames before compaction")
+      const beforeStats = adapter.pageStats(file)
+      assert.ok(beforeStats.freelist_count > 0, "the fixture leaves free pages")
+
+      const result = adapter.vacuumInPlace!(file)
+      assert.equal(result.attempts, 1)
+      assert.equal(result.before_pages, beforeStats.page_count)
+      assert.equal(result.before_freelist, beforeStats.freelist_count)
+      assert.equal(result.before_bytes, beforeStats.logical_bytes)
+      assert.ok(result.after_pages < result.before_pages, "compaction removed pages")
+      assert.equal(result.after_freelist, 0, "compaction emptied the freelist")
+      assert.ok(result.after_bytes < result.before_bytes, "the store shrank")
+      assert.equal(result.after_bytes, adapter.pageStats(file).logical_bytes)
+      assert.deepEqual(result.before_integrity, ["ok"])
+      assert.deepEqual(result.after_integrity, ["ok"])
+      assert.equal(existsSync(wal) ? statSync(wal).size : 0, 0, "the trailing checkpoint truncated the WAL")
+      assert.deepEqual(adapter.integrity(file), { integrity_ok: true, integrity: ["ok"], foreign_key_violations: 0 })
+
+      const db = new Database(file, { readonly: true })
+      try {
+        assert.deepEqual(db.query("select id from project where id = 'p-wal-frames'").get(), { id: "p-wal-frames" })
+      } finally {
+        db.close()
+      }
+    } finally {
+      keeper.close()
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test("vacuumInPlace retries a held write transaction a bounded number of times and succeeds after release", () => {
+  const directory = mkdtempSync(join(tmpdir(), "oc-compact-sqlite-"))
+  try {
+    const file = join(directory, "opencode.db")
+    makeDatabase(file)
+    const holder = new Database(file)
+    holder.exec("begin immediate")
+    holder.exec("insert into project values ('held')")
+    try {
+      let caught: unknown
+      try {
+        adapter.vacuumInPlace!(file, { busyTimeoutMs: 0, retryWaitMs: 1 })
+      } catch (error) {
+        caught = error
+      }
+      assert.ok(caught instanceof DatabaseBusyError, "a held writer ends in DatabaseBusyError")
+      assert.equal(caught.storePath, file)
+      assert.equal(caught.operation, "vacuum")
+      assert.equal(caught.attempts, 3, "the adapter tries exactly three times")
+      assert.match(caught.message, /after 3 attempts/)
+    } finally {
+      holder.exec("rollback")
+      holder.close()
+    }
+
+    const result = adapter.vacuumInPlace!(file, { busyTimeoutMs: 0, retryWaitMs: 1 })
+    assert.equal(result.attempts, 1)
+    assert.equal(result.after_freelist, 0)
+    assert.deepEqual(result.after_integrity, ["ok"])
+    const db = new Database(file, { readonly: true })
+    try {
+      assert.deepEqual(db.query("select count(*) as n from project where id = 'held'").get(), { n: 0 })
+    } finally {
+      db.close()
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test("vacuumInPlace reports a missing or corrupt store as its own error, never as busy", () => {
+  const directory = mkdtempSync(join(tmpdir(), "oc-compact-sqlite-"))
+  try {
+    const missing = join(directory, "gone.db")
+    assert.throws(
+      () => adapter.vacuumInPlace!(missing),
+      (error: unknown) => !(error instanceof DatabaseBusyError) && /unable to open database file/.test(String((error as Error).message)),
+    )
+    const corrupt = join(directory, "corrupt.db")
+    writeFileSync(corrupt, "not a database")
+    assert.throws(
+      () => adapter.vacuumInPlace!(corrupt),
+      (error: unknown) => !(error instanceof DatabaseBusyError) && /file is not a database/.test(String((error as Error).message)),
+    )
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test("the engine refuses to compact inside a transaction", () => {
+  const directory = mkdtempSync(join(tmpdir(), "oc-compact-sqlite-"))
+  try {
+    const file = join(directory, "opencode.db")
+    makePlainDatabase(file)
+    const store = openStore(file, "write")
+    try {
+      assert.throws(() => store.transaction(() => store.vacuum()), /cannot compact .* inside a transaction/)
+    } finally {
+      store.close()
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test("in-place compaction SQL text stays in the store engine", () => {
+  const engine = "infrastructure/adapters/outbound/sqlite/engine/Store.ts"
+  const offenders = sourceFiles()
+    .map((file) => ({ rel: relative(file), code: readFileSync(file, "utf8") }))
+    .filter(({ rel }) => rel !== engine)
+    .filter(({ code }) => /busy_timeout|wal_checkpoint|(?:exec|query|run)\(\s*["'`]vacuum|sql`vacuum/.test(code))
+    .map(({ rel }) => rel)
+  assert.deepEqual(offenders, [])
 })

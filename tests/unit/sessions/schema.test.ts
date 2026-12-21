@@ -9,9 +9,9 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf
 
 const SCHEMAS = [
   {
-    fixture: "../../support/sessions/opencode-2.0.32.sql",
+    fixture: "../../support/sessions/opencode-2.5.1.sql",
     source: "../../../src/infrastructure/adapters/outbound/sqlite/schema/opencode.ts",
-    title: "tests/support/sessions/opencode-2.0.32.sql (OpenCode 2.0.32)",
+    title: "tests/support/sessions/opencode-2.5.1.sql (OpenCode 2.5.1)",
     tables: opencode.TABLES,
   },
   {

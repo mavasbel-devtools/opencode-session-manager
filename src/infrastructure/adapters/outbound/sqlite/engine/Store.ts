@@ -30,6 +30,13 @@ export interface WriteResult {
 export type Conflict = { readonly ignore: true } | { readonly target: readonly string[]; readonly set: readonly string[] }
 
 /** The page statistics SQLite reports for a store. */
+/** One condition on a column of a table known only at run time. */
+export interface RuntimeFilter {
+  readonly column: string
+  readonly op: "eq" | "in" | "gt"
+  readonly value: unknown
+}
+
 export interface PragmaNumbers {
   readonly page_size: number
   readonly page_count: number
@@ -98,8 +105,20 @@ export interface Store {
   schema(): readonly SchemaEntry[]
   /** Every row of a table known only at run time, ordered by its primary key (else every column). */
   rowsOf(table: string): IterableIterator<Row>
+  /** Rows of a table (virtual ones included) with the named columns; `rowid` is allowed as a column. */
+  runtimeRows(table: string, columns: readonly string[], filters?: readonly RuntimeFilter[]): readonly Row[]
+  /** How many rows of a table (virtual ones included) match every filter. */
+  runtimeCount(table: string, filters?: readonly RuntimeFilter[]): number
+  /** Deletes rows of a table (virtual ones included) matching every filter; returns the rows deleted. */
+  deleteRuntimeRows(table: string, filters: readonly RuntimeFilter[]): number
   /** `VACUUM INTO`: a compact copy at `target`; the store itself is not written. */
   vacuumInto(target: string): void
+  /** How long SQLite waits for a lock before reporting it busy, in milliseconds. */
+  busyTimeout(milliseconds: number): void
+  /** Checkpoints the WAL and truncates it when no other connection holds it; false when busy. */
+  checkpoint(): boolean
+  /** Compacts the store in place; refuses to run inside a transaction. */
+  vacuum(): void
   /** Switches the store to WAL journaling. */
   setWal(): void
 }
@@ -312,9 +331,79 @@ class SqliteStore implements Store {
     return this.db.query(`select * from ${quoted(table)} order by ${order}`).iterate() as IterableIterator<Row>
   }
 
+  /** Rows of a table (virtual ones included) with the named columns; `rowid` is allowed as a column. */
+  runtimeRows(table: string, columns: readonly string[], filters: readonly RuntimeFilter[] = []): readonly Row[] {
+    if (!this.tables().has(table)) return []
+    const present = new Set(this.columns(table))
+    const projection = columns
+      .map((column) => {
+        if (column !== "rowid" && !present.has(column)) throw new Error(`${table} has no column ${column} in ${this.path}`)
+        return quoted(column)
+      })
+      .join(", ")
+    const where = this.runtimeWhere(table, filters)
+    return this.db.query(`select ${projection} from ${quoted(table)}${where.sql}`).all(...(where.params as never[])) as Row[]
+  }
+
+  /** How many rows of a table (virtual ones included) match every filter. */
+  runtimeCount(table: string, filters: readonly RuntimeFilter[] = []): number {
+    if (!this.tables().has(table)) return 0
+    const where = this.runtimeWhere(table, filters)
+    if (where.empty) return 0
+    const row = this.db.query(`select count(*) as total from ${quoted(table)}${where.sql}`).get(...(where.params as never[])) as { total: number | bigint }
+    return Number(row.total)
+  }
+
+  /** Deletes rows of a table (virtual ones included) matching every filter; returns the rows deleted. */
+  deleteRuntimeRows(table: string, filters: readonly RuntimeFilter[]): number {
+    if (filters.length === 0) throw new Error(`${table}: a delete needs a filter`)
+    if (!this.tables().has(table)) return 0
+    const where = this.runtimeWhere(table, filters)
+    if (where.empty) return 0
+    const result = this.db.query(`delete from ${quoted(table)}${where.sql}`).run(...(where.params as never[])) as { changes: number | bigint }
+    return Number(result.changes)
+  }
+
+  /** Builds a WHERE clause and its bound values for runtime filters, checking every column name. */
+  private runtimeWhere(table: string, filters: readonly RuntimeFilter[]): { sql: string; params: unknown[]; empty: boolean } {
+    const present = new Set(this.columns(table))
+    const parts: string[] = []
+    const params: unknown[] = []
+    for (const filter of filters) {
+      if (filter.column !== "rowid" && !present.has(filter.column)) throw new Error(`${table} has no column ${filter.column} in ${this.path}`)
+      if (filter.op === "in") {
+        if (!Array.isArray(filter.value)) throw new Error(`${table}.${filter.column}: an in filter needs an array`)
+        if (filter.value.length === 0) return { sql: "", params: [], empty: true }
+        parts.push(`${quoted(filter.column)} in (${filter.value.map(() => "?").join(", ")})`)
+        params.push(...filter.value)
+        continue
+      }
+      parts.push(`${quoted(filter.column)} ${filter.op === "gt" ? ">" : "="} ?`)
+      params.push(filter.value)
+    }
+    return { sql: parts.length === 0 ? "" : ` where ${parts.join(" and ")}`, params, empty: false }
+  }
+
   /** `VACUUM INTO`: a compact copy at `target`; the store itself is not written. */
   vacuumInto(target: string): void {
     this.orm.run(sql`vacuum into ${target}`)
+  }
+
+  /** How long SQLite waits for a lock before reporting it busy, in milliseconds. */
+  busyTimeout(milliseconds: number): void {
+    this.db.exec(`pragma busy_timeout = ${Math.max(0, Math.trunc(milliseconds))}`)
+  }
+
+  /** Checkpoints the WAL and truncates it when no other connection holds it; false when busy. */
+  checkpoint(): boolean {
+    const row = this.db.query("pragma wal_checkpoint(truncate)").get() as { busy: number | bigint } | null
+    return row === null || Number(row.busy) === 0
+  }
+
+  /** Compacts the store in place; refuses to run inside a transaction. */
+  vacuum(): void {
+    if (this.db.inTransaction) throw new Error(`cannot compact ${this.path} inside a transaction`)
+    this.db.exec("vacuum")
   }
 
   /** Switches the store to WAL journaling. */

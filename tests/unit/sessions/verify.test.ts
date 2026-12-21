@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { Database } from "bun:sqlite"
 import { join } from "node:path"
 import { VerifyProfileUseCase } from "@session-manager/application/VerifyProfileUseCase"
 import type { CatalogedSession, MagicContextSessionStats } from "@session-manager/domain/model/SessionCatalog"
@@ -6,9 +7,11 @@ import { countBySeverity, DEFAULT_BEHIND, finding, type SessionVitals, type Veri
 import type { StoreHealth } from "@session-manager/domain/ports/outbound/MagicContextSyncStorePort"
 import { VERIFY_USAGE, VerifyCliAdapter } from "@session-manager/infrastructure/adapters/inbound/cli/VerifyCliAdapter"
 import { BunMagicContextSyncStoreAdapter } from "@session-manager/infrastructure/adapters/outbound/sqlite/BunMagicContextSyncStoreAdapter"
+import { BunSessionStoreAdapter } from "@session-manager/infrastructure/adapters/outbound/sqlite/BunSessionStoreAdapter"
 import { FakeOutput } from "@test/support/maintenance/fakes/output"
 import { FakeRuntime } from "@test/support/maintenance/fakes/runtime"
 import { removeTemporary, temporaryWorkspace } from "@test/support/maintenance/temporary"
+import { makeOpenCodeStore } from "@test/support/sessions/stores"
 import { makeSyncContextStore } from "@test/support/sessions/sync-stores"
 
 const NONE: SessionVitals = { lastSummarizedMessageId: null, wrapup: "none", lastContextPercentage: null, lastInputTokens: null }
@@ -266,5 +269,61 @@ describe("BunMagicContextSyncStoreAdapter.vitals", () => {
     const file = join(directory, "bare.db")
     makeSyncContextStore(file, { without: ["compartments", "session_meta"] })
     expect(store.vitals(file, "ses_a", 0)).toEqual(NONE)
+  })
+})
+
+describe("verify on a store without the legacy message table", () => {
+  let directory = ""
+  beforeEach(() => {
+    directory = temporaryWorkspace("oc-verify-legacy-")
+  })
+  afterEach(() => {
+    removeTemporary(directory)
+  })
+
+  function dropLegacyMessageTable(file: string): void {
+    const db = new Database(file)
+    try {
+      db.exec("drop table message")
+    } finally {
+      db.close()
+    }
+  }
+
+  it("reads v1 message ids as none and verify reports no missing-table error", () => {
+    const file = join(directory, "opencode.db")
+    makeOpenCodeStore(file, {
+      v1: [{ id: "ses_old", directory: "/w", updated: 2, entries: 0 }],
+      v2: [{ id: "ses_new", directory: "/w", updated: 2, entries: 2 }],
+    })
+    dropLegacyMessageTable(file)
+    const sessions = new BunSessionStoreAdapter()
+    expect(sessions.messageIds(file, "ses_old", "v1")).toEqual([])
+    expect(sessions.messageIds(file, "ses_new", "v2")).toEqual(["ses_new-m0", "ses_new-m1"])
+
+    const verify = new VerifyProfileUseCase({
+      sessions,
+      opencodeStore: { health: () => ({ integrity_ok: true, foreign_keys_ok: true }) },
+      contexts: { formatVersion: () => 95, summary: () => ({ available: true, schemaVersion: 95, sessions: {} }) },
+      contextStore: {
+        health: () => ({ integrity_ok: true, foreign_keys_ok: true }),
+        sourceState: () => ({ harness: "opencode2", anchors: [], project: "dir:p", reach: 0 }),
+        vitals: () => NONE,
+      },
+      identity: { resolve: (dir) => ({ id: "p", worktree: dir, vcs: null, real: dir }) },
+      contextIdentity: { identityOf: () => "dir:p" },
+      fileSystem: { exists: () => true },
+      runtime: { now: () => 0 },
+    })
+    const report = verify.verify(input({ sessions: ["ses_old"], readableOpencodeDb: file }), { sessions: [session("ses_old", { generation: "v1", entries: 0 })] })
+    expect(report.ok).toBe(true)
+    expect(report.sessions[0]).toMatchObject({ id: "ses_old", messages: 0 })
+    expect(report.findings.map((entry) => entry.detail).join("\n")).not.toContain("no such table")
+  })
+
+  it("still reads v1 message ids when the legacy message table exists", () => {
+    const file = join(directory, "legacy.db")
+    makeOpenCodeStore(file, { v1: [{ id: "ses_one", directory: "/w", updated: 1, entries: 2 }] })
+    expect(new BunSessionStoreAdapter().messageIds(file, "ses_one", "v1")).toEqual(["ses_one-m0", "ses_one-m1"])
   })
 })

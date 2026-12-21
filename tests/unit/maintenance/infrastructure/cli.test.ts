@@ -1,10 +1,23 @@
 import { test } from "bun:test"
 import assert from "node:assert/strict"
 import type { BuildAndVerifyResult } from "@session-manager/domain/model/Build"
+import {
+  cleanupLines,
+  type CleanupReport,
+} from "@session-manager/domain/model/Cleanup"
 import type { CompactPort } from "@session-manager/domain/ports/inbound/CompactPort"
+import type {
+  CleanupPlanInput,
+  CleanupPort,
+  CleanupRollbackInput,
+  CleanupRollbackOutcome,
+  CleanupRunInput,
+  CleanupRunOutcome,
+} from "@session-manager/domain/ports/inbound/CleanupPort"
 import type { PreflightPort } from "@session-manager/domain/ports/inbound/PreflightPort"
 import type { RehearsePort } from "@session-manager/domain/ports/inbound/RehearsePort"
 import type { RollbackPort } from "@session-manager/domain/ports/inbound/RollbackPort"
+import { CLEAN_USAGE, CleanCliAdapter } from "@session-manager/infrastructure/adapters/inbound/cli/CleanCliAdapter"
 import { CompactCliAdapter, USAGE, parseArguments } from "@session-manager/infrastructure/adapters/inbound/cli/CompactCliAdapter"
 import { FakeOutput } from "@test/support/maintenance/fakes/output"
 import { FakeRuntime } from "@test/support/maintenance/fakes/runtime"
@@ -230,4 +243,235 @@ test("an unknown mode prints the usage and returns 2", () => {
   assert.equal(code, 2)
   assert.equal(output.lines[0], "database: C:/data/opencode/opencode.db")
   assert.equal(output.lines[1], USAGE)
+})
+
+function cleanReport(overrides: Partial<CleanupReport> = {}): CleanupReport {
+  return {
+    phase: "plan",
+    dry_run: true,
+    options: { older_than_days: 30, older_than: "30d", repair: "all", vacuum: true },
+    now_ms: 1_800_000_000_000,
+    cutoff_ms: 1_800_000_000_000 - 30 * 86_400_000,
+    data_home: "C:/data",
+    opencode_db: "C:/data/opencode/opencode.db",
+    context_db: "C:/data/cortexkit/magic-context/context.db",
+    opencode: null,
+    context: null,
+    opencode_result: null,
+    context_result: null,
+    snapshot: null,
+    backup_dir: null,
+    vacuum: null,
+    postconditions: null,
+    ok: true,
+    error: null,
+    ...overrides,
+  }
+}
+
+function rollbackOutcome(overrides: Partial<CleanupRollbackOutcome> = {}): CleanupRollbackOutcome {
+  return {
+    backup_dir: "C:/data/clean-backup-x",
+    data_home: "C:/data",
+    restored: [{ store: "opencode", snapshot: "opencode.db", db_path: "C:/data/opencode/opencode.db" }],
+    parked: ["C:/data/clean-backup-x/rolled-back-x"],
+    stale_locks_cleared: [
+      { file: "C:/data/opencode/opencode.db.session-manager.lock", pid: 4, command: "clean", since: "t" },
+    ],
+    ok: true,
+    error: null,
+    ...overrides,
+  }
+}
+
+interface CleanCalls {
+  readonly plan: CleanupPlanInput[]
+  readonly run: CleanupRunInput[]
+  readonly rollback: CleanupRollbackInput[]
+}
+
+function cleanStub(stubs: {
+  readonly report?: CleanupReport
+  readonly runOutcome?: CleanupRunOutcome
+  readonly rollbackOutcome?: CleanupRollbackOutcome
+} = {}): { cleanup: CleanupPort; calls: CleanCalls } {
+  const calls: CleanCalls = { plan: [], run: [], rollback: [] }
+  const report = stubs.report ?? cleanReport()
+  const cleanup: CleanupPort = {
+    plan: (input) => {
+      calls.plan.push(input)
+      return report
+    },
+    run: (input) => {
+      calls.run.push(input)
+      return stubs.runOutcome ?? { report, ok: report.ok, error: report.error, exit_code: report.ok ? 0 : 1 }
+    },
+    rollback: (input) => {
+      calls.rollback.push(input)
+      return stubs.rollbackOutcome ?? rollbackOutcome()
+    },
+  }
+  return { cleanup, calls }
+}
+
+function runClean(
+  argv: readonly string[],
+  cleanup: CleanupPort,
+  environment: { XDG_DATA_HOME?: string } = { XDG_DATA_HOME: "C:/data" },
+): { code: number; output: FakeOutput } {
+  const output = new FakeOutput()
+  const cli = new CleanCliAdapter({ cleanup, output, runtime: new FakeRuntime(), environment })
+  return { code: cli.run(argv), output }
+}
+
+test("clean usage errors exit 2, print the clean usage and call no use case", () => {
+  const { cleanup, calls } = cleanStub()
+  const bad: readonly (readonly string[])[] = [
+    [],
+    ["bogus"],
+    ["plan", "--bogus"],
+    ["plan", "--data"],
+    ["plan", "--older-than"],
+    ["plan", "--older-than", "0d"],
+    ["plan", "--older-than", "-1d"],
+    ["plan", "--older-than", "30x"],
+    ["plan", "--repair", "some"],
+    ["plan", "extra"],
+    ["run", "--older-than", "30x"],
+    ["rollback"],
+    ["rollback", "C:/b", "extra"],
+    ["rollback", "C:/b", "--no-vacuum"],
+  ]
+  for (const argv of bad) {
+    const { code, output } = runClean(argv, cleanup)
+    assert.equal(code, 2, `argv ${JSON.stringify(argv)}`)
+    assert.match(output.lines[0] ?? "", /^Clean usage error: /)
+    assert.equal(output.lines[1], CLEAN_USAGE)
+    assert.match(CLEAN_USAGE, /clean plan\|run/)
+    assert.match(CLEAN_USAGE, /clean rollback <backupDir>/)
+  }
+  assert.deepEqual(calls, { plan: [], run: [], rollback: [] })
+})
+
+test("clean plan uses defaults and reads every override in any order", () => {
+  const first = cleanStub()
+  runClean(["plan"], first.cleanup)
+  assert.deepEqual(first.calls.plan, [{ dataHome: "C:/data", olderThanDays: 30, repair: "all", vacuum: true }])
+
+  const second = cleanStub()
+  runClean(
+    ["plan", "--no-vacuum", "--repair", "none", "--older-than", "7d", "--data", "D:/profile"],
+    second.cleanup,
+    {},
+  )
+  assert.deepEqual(second.calls.plan, [{ dataHome: "D:/profile", olderThanDays: 7, repair: "none", vacuum: false }])
+
+  const third = cleanStub()
+  runClean(["plan"], third.cleanup, {})
+  assert.deepEqual(third.calls.plan, [
+    { dataHome: "C:/fake/home/.local/share", olderThanDays: 30, repair: "all", vacuum: true },
+  ])
+})
+
+test("clean plan prints cleanupLines in text mode and exits 0 or 1 from report.ok", () => {
+  const okReport = cleanReport()
+  const ok = runClean(["plan"], cleanStub({ report: okReport }).cleanup)
+  assert.equal(ok.code, 0)
+  assert.deepEqual(ok.output.lines, cleanupLines(okReport))
+
+  const failedReport = cleanReport({ phase: "failed", ok: false, error: "OpenCode store not found: C:/data/opencode/opencode.db" })
+  const failed = runClean(["plan"], cleanStub({ report: failedReport }).cleanup)
+  assert.equal(failed.code, 1)
+  assert.deepEqual(failed.output.lines, cleanupLines(failedReport))
+})
+
+test("clean plan --json prints the report as parseable JSON", () => {
+  const report = cleanReport({
+    opencode: {
+      sessions_v1: 2,
+      sessions_v2: 3,
+      overlap_sessions: 1,
+      expired_v1_only: 1,
+      expired_v2_only: 0,
+      expired_overlap: 1,
+      expired_sessions: 2,
+      expired_messages: 4,
+      expired_parts: 8,
+      orphan_messages: 0,
+      orphan_parts: 0,
+      part_session_mismatches: 0,
+      dangling_parent_ids: 0,
+      dangling_fork_ids: 0,
+      orphan_blob_refs: 0,
+      unreferenced_blobs: 0,
+    },
+  })
+  const { code, output } = runClean(["plan", "--json"], cleanStub({ report }).cleanup)
+  assert.equal(code, 0)
+  assert.equal(output.lines.length, 1)
+  assert.deepEqual(JSON.parse(output.lines[0] ?? ""), report)
+})
+
+test("clean run passes the same input and prints text or JSON with the outcome exit code", () => {
+  const completed = cleanReport({ phase: "completed", dry_run: false })
+  const okStub = cleanStub({ report: completed, runOutcome: { report: completed, ok: true, error: null, exit_code: 0 } })
+  const okText = runClean(["run", "--older-than", "14d", "--no-vacuum"], okStub.cleanup)
+  assert.equal(okText.code, 0)
+  assert.deepEqual(okStub.calls.run, [{ dataHome: "C:/data", olderThanDays: 14, repair: "all", vacuum: false }])
+  assert.deepEqual(okText.output.lines, cleanupLines(completed))
+
+  const failedReport = cleanReport({ phase: "failed", dry_run: false, ok: false, error: "disk full" })
+  const failedStub = cleanStub({
+    report: failedReport,
+    runOutcome: { report: failedReport, ok: false, error: "disk full", exit_code: 1 },
+  })
+  const failedJson = runClean(["run", "--json"], failedStub.cleanup)
+  assert.equal(failedJson.code, 1)
+  assert.equal(failedJson.output.lines.length, 1)
+  assert.deepEqual(JSON.parse(failedJson.output.lines[0] ?? ""), failedReport)
+})
+
+test("clean rollback passes backupDir and dataHome, prints the lines and exits 0 or 1", () => {
+  const okStub = cleanStub({
+    rollbackOutcome: rollbackOutcome({
+      restored: [
+        { store: "opencode", snapshot: "opencode.db", db_path: "C:/data/opencode/opencode.db" },
+        { store: "context", snapshot: "context.db", db_path: "C:/data/cortexkit/magic-context/context.db" },
+      ],
+      parked: ["C:/data/clean-backup-x/rolled-back-x", "C:/data/clean-backup-x/rolled-back-y"],
+    }),
+  })
+  const ok = runClean(["rollback", "C:/data/clean-backup-x", "--data", "C:/data"], okStub.cleanup)
+  assert.equal(ok.code, 0)
+  assert.deepEqual(okStub.calls.rollback, [{ dataHome: "C:/data", backupDir: "C:/data/clean-backup-x" }])
+  assert.deepEqual(ok.output.lines, [
+    "Clean rollback: C:/data/clean-backup-x (data home C:/data)",
+    "  restored opencode: opencode.db -> C:/data/opencode/opencode.db",
+    "  restored context: context.db -> C:/data/cortexkit/magic-context/context.db",
+    "  parked: C:/data/clean-backup-x/rolled-back-x",
+    "  parked: C:/data/clean-backup-x/rolled-back-y",
+    "  cleared stale lock C:/data/opencode/opencode.db.session-manager.lock (pid 4, clean, since t)",
+    "Rollback complete.",
+  ])
+
+  const failedOutcome = rollbackOutcome({
+    restored: [],
+    parked: [],
+    stale_locks_cleared: [],
+    ok: false,
+    error: "Backup is missing opencode.db: C:/data/clean-backup-x/opencode.db",
+  })
+  const failed = runClean(
+    ["rollback", "--json", "--data", "C:/data", "C:/data/clean-backup-x"],
+    cleanStub({ rollbackOutcome: failedOutcome }).cleanup,
+  )
+  assert.equal(failed.code, 1)
+  assert.deepEqual(JSON.parse(failed.output.lines[0] ?? ""), failedOutcome)
+
+  const failedText = runClean(
+    ["rollback", "C:/data/clean-backup-x", "--data", "C:/data"],
+    cleanStub({ rollbackOutcome: failedOutcome }).cleanup,
+  )
+  assert.equal(failedText.code, 1)
+  assert.equal(failedText.output.lines.at(-1), `Rollback failed: ${failedOutcome.error}`)
 })

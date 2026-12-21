@@ -52,6 +52,8 @@ export class BunSessionStoreAdapter implements SessionStorePort {
 
   messageIds(dbPath: string, sessionId: string, generation: SessionGeneration): readonly string[] {
     return withStore(dbPath, "read", (store) => {
+      // A store that predates OpenCode 1's `message` table (or never had it) has no v1 messages.
+      if (generation === "v1" && !store.has(message)) return []
       // v2 entries are ordered by `seq`; v1 messages by creation time, their ids breaking ties as OpenCode 1 does.
       const rows =
         generation === "v2"

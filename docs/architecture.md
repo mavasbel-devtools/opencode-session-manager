@@ -23,6 +23,7 @@ One repository holds one program, one OpenCode 2 plugin and one watch.
 | F10 Platform | One process-list, holder-detection, service-time, liveness and notification adapter per operating system. | `src/infrastructure/adapters/outbound/platform/`, `src/main/<platform>-container.ts` |
 | F11 Re-sync retry | Keep the open session on screen through a transient reconnect re-sync failure, retrying over `RESYNC_BACKOFF` then `RESYNC_RETRY_INTERVAL` with no attempt cap until success, a loaded session, a route change or a non-transient error. | `src/application/RetryResyncUseCase.ts` |
 | F12 Restore after reconnect | Navigate back to the session a failed reconnect re-sync sent home. | `src/application/RestoreAfterReconnectUseCase.ts` |
+| F13 Clean | Snapshot, clean old, orphan and inconsistent session data in OpenCode and Magic Context online, compact in place, and restore paired snapshots offline. | `clean plan\|run\|rollback`; `src/application/CleanupPlanUseCase.ts`, `src/application/CleanupRunUseCase.ts`, `src/application/CleanupRollbackUseCase.ts` |
 
 The `patches` feature is a command group of nine use cases (status, apply,
 undo, check, inspect, effect, notify, follow, follow rollback) plus help and
@@ -58,7 +59,7 @@ with `main` constructing everything. Imports in `src` use the
 
 | Module | Responsibility |
 |---|---|
-| `src/domain/model/` | Plain data and pure functions: profiles, sessions, catalogs, sync requests and reports, browser state and rows, relocation and rename rules, reconnect decisions, locks, verify reports, patch models. |
+| `src/domain/model/` | Plain data and pure functions: profiles, sessions, catalogs, sync requests and reports, browser state and rows, relocation and rename rules, reconnect decisions, locks, verify reports, cleanup rules and reports, patch models. |
 | `src/domain/services/` | Pure rules: path and name rewriting, map rules, parity and space policy, version order, JSONC reading, patch matching and refusal rules. |
 | `src/domain/errors/` | One error class per refusal or failure, grouped by feature in `AGENTS.md` section 4. |
 | `src/domain/ports/inbound/` | One port per use case, called by an inbound adapter. |
@@ -71,6 +72,7 @@ with `main` constructing everything. Imports in `src` use the
 | Group | Modules | Responsibility |
 |---|---|---|
 | Maintenance | `PreflightUseCase`, `RehearseUseCase`, `CompactUseCase`, `RollbackUseCase`, `BuildAndVerifyService`, `GuardService`, `SwapService`, `StoreLockService`, `DatabaseSizesService` | Inspect, copy with `VACUUM INTO`, check, swap and restore a store under the safety invariants. |
+| Clean | `CleanupPlanUseCase`, `CleanupRunUseCase`, `CleanupRollbackUseCase` | Build the read-only cleanup plan, snapshot and clean both stores online under their locks with optional in-place vacuum, and restore paired snapshots offline. |
 | Sessions | `OpenProfileUseCase`, `CatalogProfileUseCase`, `VerifyProfileUseCase`, `CopyMagicContextUseCase`, `MagicContextSyncService`, `SyncMagicContextUseCase`, `SyncSessionsUseCase`, `RelocateSessionsUseCase`, `ApplyQueueUseCase`, `JointSwapService` | Open profiles read-only; build and check working copies; move or copy whole sessions and Magic Context state; swap several stores together. |
 | Plugin | `ResolveSessionIdToolUseCase`, `RenderSidebarEntryUseCase`, `MoveSessionUseCase`, `RepairSessionLocationsUseCase`, `RepairWorktreeLinksUseCase`, `BuildDirectoryOptionsUseCase`, `BrowseFoldersUseCase`, `ReportPaneTitleUseCase` | The sidebar line, tool, transfer dialog, location repair and pane title. |
 | Reconnect | `RetryResyncUseCase`, `RestoreAfterReconnectUseCase` | The event-driven retry loop (`RESYNC_BACKOFF` 500/1000/2000/4000/8000 ms, then `RESYNC_RETRY_INTERVAL` 10000 ms with no attempt cap) and the verify-and-navigate loop, with their schedules in the domain models. |
@@ -88,14 +90,14 @@ with `implements`.
 
 | Inbound adapter | Port family it drives |
 |---|---|
-| `cli/CliRouter`, `cli/HelpCliAdapter`, `cli/CompactCliAdapter`, `cli/SyncCliAdapter`, `cli/RelocateCliAdapter`, `cli/ForkCliAdapter`, `cli/SessionsCliAdapter`, `cli/VerifyCliAdapter`, `cli/ContextCliAdapter`, `cli/BrowseCliAdapter`, `cli/PatchesCliAdapter` | maintenance, sync, relocate, fork, catalog, verify, context, browser, patches |
+| `cli/CliRouter`, `cli/HelpCliAdapter`, `cli/CompactCliAdapter`, `cli/CleanCliAdapter`, `cli/SyncCliAdapter`, `cli/RelocateCliAdapter`, `cli/ForkCliAdapter`, `cli/SessionsCliAdapter`, `cli/VerifyCliAdapter`, `cli/ContextCliAdapter`, `cli/BrowseCliAdapter`, `cli/PatchesCliAdapter` | maintenance, clean, sync, relocate, fork, catalog, verify, context, browser, patches |
 | `server/SessionIdToolV2Adapter` | session ID tool |
 | `tui/SessionIdSidebarSlotV2Adapter`, `tui/SessionTransferV2TuiAdapter`, `tui/SessionLocationRepairV2TuiAdapter`, `tui/FolderBrowserDialogV2Adapter`, `tui/HerdrPaneTitleV2Adapter`, `tui/ResyncRetryV2Adapter`, `tui/ReconnectRestoreV2Adapter` | sidebar, transfer, repair, pane title, re-sync retry, restore |
 | `manager-tui/OpenTuiBrowser`, `keys`, `format`, `controls` | browser view and its controls |
 
 | Outbound adapter group | Ports it implements | Technology |
 |---|---|---|
-| `sqlite/` | store, sync-store, relocation, progress, SQLite | `drizzle-orm` over `bun:sqlite`, one engine in `sqlite/engine/Store.ts` |
+| `sqlite/` | store, sync-store, relocation, progress, cleanup stores, SQLite | `drizzle-orm` over `bun:sqlite`, one engine in `sqlite/engine/Store.ts` |
 | `fs/` | file system, backups, locks, evidence, key-value, text, audit log, derived releases, managed installs | Node file-system calls |
 | `magic-context/` | installations, identity, configuration | installed Magic Context package and its configuration |
 | `opencode2/` | server, host, live plugins, sandbox | the running OpenCode service, its `service.json`, and an isolated `opencode serve` |
@@ -114,7 +116,7 @@ with `implements`.
 |---|---|
 | `src/main/server-container.ts` | the plugin's server entry: the `session-id` tool |
 | `src/main/tui-container.ts` | the plugin's TUI entry: sidebar, transfer, repair, re-sync retry, restore, pane title |
-| `src/main/cli-container.ts` | the command-line router and the browser; registers the `patches` group |
+| `src/main/cli-container.ts` | the command-line router and the browser; registers the `patches` and `clean` groups (the latter with optional cleanup-store seams) |
 | `src/main/patches-container.ts` | every patch use case and adapter behind the nine patch ports, with the declared test seams |
 | `src/main/darwin-container.ts`, `src/main/linux-container.ts`, `src/main/win32-container.ts` | one platform's process, holder, service, liveness and notification adapters |
 | `src/main/cli/platform.ts` | loads one platform container on demand, so one platform never loads another's code |
@@ -122,6 +124,72 @@ with `implements`.
 The plugin's host API is typed structurally in `src/infrastructure/host/`
 (`V2ServerContext`, `V2TuiContext`, `V2Client`); `src` contains no runtime
 `@opencode/*` import.
+
+### F13 Clean
+
+Cleanup is one product feature (`clean plan|run|rollback`) with its own pure
+rules, ports, adapters and use cases:
+
+- **Domain:** `src/domain/model/Cleanup.ts` holds defaults (`--older-than 30d`,
+  `--repair all`, vacuum on), duration and repair parsing, the strict age rule
+  (newest `time_updated` strictly below the cutoff; an id in both legacy
+  `session` and `session_v2` is one logical session deleted from both tables
+  together when expired), the snapshot folder name
+  (`<dataHome>/clean-backup-<timestamp>/`), report types and text lines.
+  `CleanupVerificationError` (postcondition/integrity failure) and
+  `DatabaseBusyError` (bounded online-vacuum attempts exhausted) are the
+  cleanup errors.
+- **Ports:** inbound `CleanupPort` (`plan`, `run`, `rollback`); outbound
+  `OpenCodeCleanupStorePort` and `MagicContextCleanupStorePort` (each with a
+  read-only `inspect` and a transactional `apply`), beside `SqlitePort`
+  (`vacuumInPlace`), `MaintenanceFileSystemPort`, `StoreLockService`,
+  `RollbackPort` and `MagicContextIdentityPort`.
+- **Application:** `CleanupPlanUseCase` builds the read-only report from both
+  inspection ports (no lock, no writes, no backup); `CleanupRunUseCase` checks
+  free space, holds the store locks, snapshots every existing store with
+  `VACUUM INTO`, applies OpenCode then Magic Context, builds the report and
+  runs the optional online vacuum; `CleanupRollbackUseCase` checks paired
+  snapshots and calls `RollbackUseCase.executeAll`.
+- **Adapters and composition root:** `CleanCliAdapter` (parsing, text/JSON,
+  exit codes 0/1/2), `HelpCliAdapter` (usage lines),
+  `BunOpenCodeCleanupStoreAdapter`, `BunMagicContextCleanupStoreAdapter`,
+  `BunSqliteAdapter.vacuumInPlace` and the engine's `transaction`
+  (`BEGIN IMMEDIATE`), `busyTimeout`, `checkpoint` and in-place `vacuum`. All
+  are wired in `src/main/cli-container.ts` with optional
+  `opencodeCleanupStore`/`magicContextCleanupStore` test seams.
+
+**Online transaction and vacuum behavior.** `clean run` takes
+`<store>.session-manager.lock` through `StoreLockService` for all its stores or
+none (command `clean`). It creates `<dataHome>/clean-backup-<timestamp>/` and
+copies each existing store with `VACUUM INTO` (`opencode.db`, and `context.db`
+when installed), sets WAL and checks snapshot integrity before the first write.
+OpenCode is cleaned in one `BEGIN IMMEDIATE` transaction through the engine:
+expired v1/v2/overlap sessions and their dependent rows child-first, orphan
+messages, parts, session-keyed rows, blob references and unreferenced blobs,
+plus structural repairs under `--repair all` (`session_part.session_id`,
+dangling `parent_id`/`fork_session_id`). Magic Context is cleaned in a second
+`BEGIN IMMEDIATE` transaction after OpenCode commits, when the store exists:
+session-scoped tables in Magic Context's `SESSION_SCOPED_TABLES` order with FTS
+rowid-map cleanup and metadata keys, stale history/compartment repairs under
+`--repair all`, `session_projects` repairs from project identity and deletion
+of absent sessions' rows, and dangling `memories.source_session_id` set to
+`NULL` while every memory, embedding and verification and every project-scoped
+row stays. Each transaction checks integrity, foreign keys, postconditions,
+preserved row counts and FTS map consistency before commit; any failure throws
+`CleanupVerificationError` and rolls that store's transaction back. After both
+commits, each store is compacted online by `vacuumInPlace`: fresh read-write
+connection, `PRAGMA busy_timeout = 5000`, WAL checkpoint, `VACUUM` outside any
+transaction, second checkpoint, before/after page statistics and integrity, at
+most 3 attempts 1000 ms apart. A busy store reports `vacuum.status = "blocked"`
+with the cleanup committed and the backup retained. Live files are never
+renamed or swapped, and backups are never deleted automatically.
+
+**Exception scope.** This online write is the single exception to the offline
+rename/swap and read-only-source rules; it is allowed only in `clean` code and
+under `AGENTS.md` section 3 rule 17. `clean plan` takes no lock and writes
+nothing; `clean rollback` uses the existing offline rollback path and refuses
+while OpenCode runs or a store is held. The existing `messageIds` fix lets
+`verify` read a store without the legacy `message` table as zero v1 messages.
 
 ### Tests
 
@@ -138,6 +206,7 @@ section 7.
 | `<dataHome>/cortexkit/magic-context/context.db` | Magic Context state for that profile |
 | `<store>.session-manager.lock` | the one-writer lock for a store |
 | `<dataHome>/db-backup-<timestamp>/`, `sync-backup-<timestamp>/`, `context-sync-backup-<timestamp>/` | originals moved aside by rename |
+| `<dataHome>/clean-backup-<timestamp>/` | paired `opencode.db` (and `context.db` when installed) `VACUUM INTO` snapshots taken before `clean run` writes; retained and restored by `clean rollback` |
 | `$XDG_DATA_HOME/opencode-session-manager/patches/` | patch backups and `follow`'s installs |
 | `$XDG_STATE_HOME/opencode-session-manager/patches/` | audit log, evidence, previous configuration entry, follow lock |
 | `$XDG_CACHE_HOME/opencode/npm/@cortexkit` | Magic Context copies OpenCode installed |
@@ -178,7 +247,10 @@ chooses 2 or 1 (`src/infrastructure/adapters/inbound/cli/PatchesCliAdapter.ts`).
 | A checked copy fails verification | `SyncVerificationError`, `RelocateVerificationError` | abort before any swap; keep the copy for inspection |
 | A swap step fails after an earlier one succeeded | `SwapFailedError` | undo the earlier swap and restore |
 | The target of a rename or sync already exists | `TargetExistsError`, `MissingOriginalError` | refuse |
-| A store has an unknown schema, or source and target OpenCode stores differ in schema | `UnknownStoreSchemaError`, `OpenCodeFormatMismatchError` | refuse; never copy through a stale schema |
+| A store has an unknown schema, or source and target OpenCode stores differ in schema | `UnknownStoreSchemaError`, `OpenCodeFormatMismatchError` | refuse; never copy through a stale schema; `clean` refuses unknown tables/columns before any write |
+| A cleanup postcondition, integrity or foreign-key check fails inside its transaction | `CleanupVerificationError` | that store's transaction is rolled back and left unchanged; report phase `failed` (OpenCode) or `partial` (Magic Context after OpenCode committed), exit 1 |
+| An online `VACUUM` stays busy through 3 bounded attempts of 1000 ms | `DatabaseBusyError` | report `vacuum.status = "blocked"`, cleanup stays committed, backup retained, exit 1 |
+| An OpenCode store lacks the legacy `message` table | `BunSessionStoreAdapter.messageIds` | zero v1 messages returned; `verify` reads the profile without `no such table: message` |
 | A Magic Context store is newer than the installed release | `MagicContextTooNewError`, `MagicContextFormatMismatchError` | refuse; never migrate down |
 | Magic Context is working on a session | `BusySessionsError`, `RelocateBusyError` | sync skips it and refuses the run with `--strict`; relocate always refuses |
 | A map or rename rule is malformed | `InvalidMapRuleError`, `InvalidRenameRuleError` | usage refusal |
@@ -193,9 +265,18 @@ The write path guarantees, in `AGENTS.md` section 3: a source store is opened
 read-only; every copy is made with `VACUUM INTO`; the swap is renames into a
 backup folder; a failed check aborts before the swap; Magic Context code runs
 only on copies in a sandboxed child process; every writing command takes the
-store lock for all its stores or none.
+store lock for all its stores or none. The single exception is `clean run`
+(rule 17): it snapshots every store with `VACUUM INTO` before the first write,
+cleans both live stores in one `BEGIN IMMEDIATE` transaction each and compacts
+in place without renaming live files.
 
-Limits: the watch is refused on Windows (`scripts/watch.mjs`); the
+Limits: `clean run` is online but requires the store lock for all its stores or
+none; both cleanup adapters refuse an unknown schema before writing; project
+rows are preserved (`memories`, `memory_embeddings`, `memory_verifications`,
+non-session notes, primers, user memories, project state and the other
+project-scoped Magic Context tables) with only dangling memory provenance
+`source_session_id` nulled; a missing `context.db` means OpenCode-only cleanup
+and a missing `opencode.db` is refused. The watch is refused on Windows (`scripts/watch.mjs`); the
 Windows toast notifier is unverified on hardware
 (`src/infrastructure/adapters/outbound/platform/win32/PowerShellToastNotifierAdapter.ts`);
 the live tier skips a test when `opencode` or a private Herdr server is absent

@@ -61,6 +61,15 @@ import { GuardService } from "@session-manager/application/GuardService"
 import { StoreLockService } from "@session-manager/application/StoreLockService"
 import type { StoreLockPort } from "@session-manager/domain/ports/outbound/StoreLockPort"
 import { FsStoreLockAdapter } from "@session-manager/infrastructure/adapters/outbound/fs/FsStoreLockAdapter"
+import { CleanupPlanUseCase } from "@session-manager/application/CleanupPlanUseCase"
+import { CleanupRollbackUseCase } from "@session-manager/application/CleanupRollbackUseCase"
+import { CleanupRunUseCase } from "@session-manager/application/CleanupRunUseCase"
+import type { CleanupPort } from "@session-manager/domain/ports/inbound/CleanupPort"
+import type { OpenCodeCleanupStorePort } from "@session-manager/domain/ports/outbound/OpenCodeCleanupStorePort"
+import type { MagicContextCleanupStorePort } from "@session-manager/domain/ports/outbound/MagicContextCleanupStorePort"
+import { CleanCliAdapter } from "@session-manager/infrastructure/adapters/inbound/cli/CleanCliAdapter"
+import { BunOpenCodeCleanupStoreAdapter } from "@session-manager/infrastructure/adapters/outbound/sqlite/BunOpenCodeCleanupStoreAdapter"
+import { BunMagicContextCleanupStoreAdapter } from "@session-manager/infrastructure/adapters/outbound/sqlite/BunMagicContextCleanupStoreAdapter"
 import { PreflightUseCase } from "@session-manager/application/PreflightUseCase"
 import { RehearseUseCase } from "@session-manager/application/RehearseUseCase"
 import { RollbackUseCase } from "@session-manager/application/RollbackUseCase"
@@ -126,6 +135,8 @@ export interface ContainerOverrides {
   readonly sessionSyncStore?: SessionSyncStorePort
   readonly relocationStore?: RelocationStorePort
   readonly magicContextRelocationStore?: MagicContextRelocationStorePort
+  readonly opencodeCleanupStore?: OpenCodeCleanupStorePort
+  readonly magicContextCleanupStore?: MagicContextCleanupStorePort
   readonly storeLock?: StoreLockPort
   /** Shows the session browser; the default paints it on this terminal. */
   readonly show?: (initial: BrowserState, controls: BrowserControls) => Promise<void>
@@ -175,6 +186,7 @@ export async function buildContainer(environment: CliEnvironment, overrides: Con
   )
 
   const image = environment.OPENCODE_DB_COMPACT_IMAGE ?? platform.image
+  const rollbackUseCase = new RollbackUseCase(fileSystem, processes, guard, runtime, locks)
   const compactCli = new CompactCliAdapter({
     preflight: new PreflightUseCase(sqlite, fileSystem, processes, sizes),
     rehearse: new RehearseUseCase(buildAndVerify, sizes, sqlite, fileSystem, reports, runtime),
@@ -190,7 +202,7 @@ export async function buildContainer(environment: CliEnvironment, overrides: Con
       runtime,
       locks,
     ),
-    rollback: new RollbackUseCase(fileSystem, processes, guard, runtime, locks),
+    rollback: rollbackUseCase,
     output,
     runtime,
     environment,
@@ -199,6 +211,28 @@ export async function buildContainer(environment: CliEnvironment, overrides: Con
       environment.OPENCODE_DB_COMPACT_REHEARSAL_DIR ??
       joinPath(runtime.temporaryDirectory(), "opencode", "compact-rehearsal"),
   })
+
+  const contextIdentity = overrides.magicContextIdentity ?? new MagicContextIdentityAdapter()
+  const opencodeCleanupStore = overrides.opencodeCleanupStore ?? new BunOpenCodeCleanupStoreAdapter()
+  const magicContextCleanupStore = overrides.magicContextCleanupStore ?? new BunMagicContextCleanupStoreAdapter(contextIdentity)
+  const cleanupPlan = new CleanupPlanUseCase(opencodeCleanupStore, magicContextCleanupStore, fileSystem, runtime)
+  const cleanupRun = new CleanupRunUseCase(
+    opencodeCleanupStore,
+    magicContextCleanupStore,
+    sqlite,
+    fileSystem,
+    space,
+    guard,
+    runtime,
+    locks,
+  )
+  const cleanupRollback = new CleanupRollbackUseCase(rollbackUseCase, fileSystem)
+  const cleanup: CleanupPort = {
+    plan: (input) => cleanupPlan.plan(input),
+    run: (input) => cleanupRun.run(input),
+    rollback: (input) => cleanupRollback.rollback(input),
+  }
+  const cleanCli = new CleanCliAdapter({ cleanup, output, runtime, environment })
 
   const profiles = new OpenProfileUseCase(new CatalogProfileUseCase(sessionStore, magicContextStore, fileSystem), fileSystem, runtime)
   const sessionsCli = new SessionsCliAdapter({
@@ -218,7 +252,6 @@ export async function buildContainer(environment: CliEnvironment, overrides: Con
     )
   const copier = new CopyMagicContextUseCase(sqlite, magicContextStore, magicContextRelease, fileSystem)
   const contextSyncStore = overrides.magicContextSyncStore ?? new BunMagicContextSyncStoreAdapter()
-  const contextIdentity = overrides.magicContextIdentity ?? new MagicContextIdentityAdapter()
   const sessionSyncStore = overrides.sessionSyncStore ?? new BunSessionSyncStoreAdapter()
   const contextBuilder = new MagicContextSyncService({
     sqlite,
@@ -349,5 +382,5 @@ export async function buildContainer(environment: CliEnvironment, overrides: Con
     packageJson.version,
   )
 
-  return new CliRouter(compactCli, { sync: syncCli, relocate: relocateCli, fork: forkCli, verify: verifyCli, sessions: sessionsCli, context: contextCli, tui: browseCli, patches: patchesCli, help, "--help": help, "-h": help, version, "--version": version })
+  return new CliRouter(compactCli, { sync: syncCli, relocate: relocateCli, fork: forkCli, verify: verifyCli, sessions: sessionsCli, context: contextCli, tui: browseCli, patches: patchesCli, clean: cleanCli, help, "--help": help, "-h": help, version, "--version": version })
 }
